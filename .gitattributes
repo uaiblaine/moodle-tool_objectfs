@@ -19,3 +19,4 @@
 /docs                 export-ignore
 /phpcs.xml            export-ignore
 /mutations            export-ignore
+/lang/pt_br          export-ignore
