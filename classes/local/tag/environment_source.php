@@ -40,7 +40,12 @@ class environment_source implements tag_source {
      * @return string
      */
     public static function get_description(): string {
-        return get_string('tagsource:environment', 'tool_objectfs', self::get_env());
+        $env = self::get_env();
+
+        // Fork (FORK.md P38): a null value would print the string's placeholder.
+        return $env === null
+            ? get_string('tagsource:environment:notset', 'tool_objectfs')
+            : get_string('tagsource:environment', 'tool_objectfs', $env);
     }
 
     /**
