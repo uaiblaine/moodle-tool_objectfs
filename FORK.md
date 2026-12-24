@@ -95,6 +95,7 @@ reference.
 | P35 | Byte ranges (OFS-10): `bytes=-N` is the last N bytes, the end is held inside the file, and a header that names nothing of the file is left to core. | `classes/local/store/object_file_system.php`, `tests/object_file_system_test.php` | fork (offer upstream) |
 | P36 | The mime type report counts files, not distinct sizes (OFS-12), and its rows are keyed by type: two types with the same total lost one row. | `classes/local/report/mime_type_report_builder.php` | fork (offer upstream, on top of #479) |
 | P37 | `is_tagging_enabled_and_supported()` reads the setting before building a store client (OFS-13). | `classes/local/tag/tag_manager.php`, `tests/local/tagging_test.php` | fork (offer upstream) |
+| P38 | The description of the environment tag source says that the setting is empty (new string `tagsource:environment:notset`): the null value printed the string's `{$a}`. | `classes/local/tag/environment_source.php`, `lang/en/tool_objectfs.php`, `tests/settings_placeholders_test.php` (new) | fork (offer upstream) |
 
 Files the fork added and upstream does not have: `FORK.md`, `docs/` (audit reports), `tests/task/delete_orphaned_object_metadata_test.php`, `tests/task/delete_orphaned_object_metadata_external_test.php`, `db/upgradelib.php` and `tests/upgradelib_test.php` (P25), `mutations/` (mutation spec, `mdl mutate`), `CLAUDE.md`, `CHANGELOG.md`, `COPYING.txt`,
 `phpcs.xml`, `.phpcsignore`, `.moodle-plugin-ci.yml`, `.gitattributes`,

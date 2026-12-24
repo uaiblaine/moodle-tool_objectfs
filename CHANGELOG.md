@@ -16,6 +16,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **A deletion that is rolled back no longer loses the content.** Deleted local files go to core's trash, which core
   empties once a day, and every reader finds them there. With "Delete completely", the object of a file deleted inside
   a database transaction, or while the store does not answer, is deleted by a background task after the commit.
+- **README:** the GDPR section says that Moodle gives up on a background deletion after 12 failed attempts, and that the
+  orphan clean-up, off by default, is what deletes the objects left behind.
 - **Orphan clean-up:** it checks each object again right before deleting it, keeps the metadata of an object the store
   did not delete and tries again, stops at the maximum task run time and goes on from there in the next run, and
   deletes nothing from the store while the background tasks are off. Content that comes back into use starts its
@@ -34,6 +36,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   are left out. The file type report counts files instead of distinct sizes.
 - Range requests for the last bytes of a file (`bytes=-500`) get the last bytes when ranges are proxied.
 - With tagging off, no store client is built for each object that changes location.
+- **Tag sources:** the settings page says that the tagging environment is not set, where it printed an unfilled `{$a}`.
 
 ### Upstream 2026102101 (sync 2026-11-18)
 
