@@ -372,6 +372,7 @@ $string['tagging:migration:limitreached'] = 'Current iteration {$a} is >= the ma
 $string['tagging:migration:nothingrunning'] = 'No tagging migration adhoc tasks are currently running';
 $string['tagging:migration:notsupported'] = 'Tagging not enabled or supported by filesystem. Cannot execute tag migration task';
 $string['tagsource:environment'] = 'Environment defined by the "taggingenvironment" setting, currently: "{$a}".';
+$string['tagsource:environment:notset'] = 'Environment defined by the "taggingenvironment" setting, currently not set: objects get no environment tag.';
 $string['tagsource:environment:toolong'] = 'The value defined in objectfs_environment_name is too long. It must be < 128 chars';
 $string['tagsource:location'] = 'Location of file, either "orphan" or "active".';
 $string['tagsyncstatus:error'] = 'Errored';

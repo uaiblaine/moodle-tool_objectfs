@@ -372,6 +372,7 @@ $string['tagging:migration:limitreached'] = 'A iteração atual {$a} é >= o nú
 $string['tagging:migration:nothingrunning'] = 'Nenhuma tarefa ad-hoc de migração de etiquetas está em execução neste momento';
 $string['tagging:migration:notsupported'] = 'Etiquetagem não ativada ou não suportada pelo sistema de arquivos. Não é possível executar a tarefa de migração de etiquetas';
 $string['tagsource:environment'] = 'Ambiente definido pela configuração "taggingenvironment", atualmente: "{$a}".';
+$string['tagsource:environment:notset'] = 'Ambiente definido pela configuração "taggingenvironment", que não está definida agora: os objetos ficam sem a etiqueta de ambiente.';
 $string['tagsource:environment:toolong'] = 'O valor definido em objectfs_environment_name é longo demais. Precisa ter menos de 128 caracteres';
 $string['tagsource:location'] = 'Localização do arquivo, "orphan" ou "active".';
 $string['tagsyncstatus:error'] = 'Com erro';

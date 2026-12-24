@@ -36,6 +36,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   are left out. The file type report counts files instead of distinct sizes.
 - Range requests for the last bytes of a file (`bytes=-500`) get the last bytes when ranges are proxied.
 - With tagging off, no store client is built for each object that changes location.
+- **Tag sources:** the settings page says that the tagging environment is not set, where it printed an unfilled `{$a}`.
 
 ### Upstream 2026102101 (sync 2026-11-18)
 
