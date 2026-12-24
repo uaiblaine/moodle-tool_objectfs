@@ -20,8 +20,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   did not delete and tries again, stops at the maximum task run time and goes on from there in the next run, and
   deletes nothing from the store while the background tasks are off. Content that comes back into use starts its
   minimum age anew.
-- **An outage of an S3, Spaces or Cloud Storage store is no longer recorded as missing files.** Only the store's own
-  "not found" is.
+- **An outage of an S3, Spaces or Cloud Storage store is no longer recorded as missing files,** neither by the tasks nor
+  when a user opens a file. Only the store's own "not found" is.
 - **A store that does not answer no longer blocks the site:** connections, stalled reads and questions about an object
   have time limits, and for 30 seconds after a failure files that are on disk are served from it at once.
 - **TLS:** the requests for Cloud Storage tokens and signatures, and proxied range requests, verify the server's
