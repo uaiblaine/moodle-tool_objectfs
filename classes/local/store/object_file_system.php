@@ -361,6 +361,26 @@ abstract class object_file_system extends \file_system_filedir {
     }
 
     /**
+     * Records the object of a file that could not be read as missing, if it is.
+     *
+     * The failed read does not say why it failed: a stream wrapper answers false for an outage too.
+     *
+     * @param string $contenthash
+     * @return void
+     */
+    protected function check_object_after_failed_read($contenthash): void {
+        if ($this->is_store_down()) {
+            // Asking again would only make this request wait longer.
+            return;
+        }
+        try {
+            $this->get_object_location_from_hash($contenthash);
+        } catch (storage_exception $e) {
+            debugging('objectfs: ' . $contenthash . ' not read: ' . $e->getMessage(), DEBUG_DEVELOPER);
+        }
+    }
+
+    /**
      * Acquire the object lock any time you are moving an object between locations.
      * @param mixed $contenthash
      * @param int $timeout
@@ -571,7 +591,7 @@ abstract class object_file_system extends \file_system_filedir {
             $this->logger->log_object_read('readfile', $path, $file->get_filesize());
 
             if ($success === false) {
-                manager::update_object_by_hash($file->get_contenthash(), OBJECT_LOCATION_ERROR);
+                $this->check_object_after_failed_read($file->get_contenthash());
             }
         }
     }
@@ -601,7 +621,7 @@ abstract class object_file_system extends \file_system_filedir {
         $this->logger->log_object_read('file_get_contents', $path, $file->get_filesize());
 
         if (!$contents) {
-            manager::update_object_by_hash($file->get_contenthash(), OBJECT_LOCATION_ERROR);
+            $this->check_object_after_failed_read($file->get_contenthash());
         }
 
         return $contents;
@@ -753,7 +773,7 @@ abstract class object_file_system extends \file_system_filedir {
         $this->logger->log_object_read('get_file_handle_for_path', $path, $file->get_filesize());
 
         if (!$filehandle) {
-            manager::update_object_by_hash($file->get_contenthash(), OBJECT_LOCATION_ERROR);
+            $this->check_object_after_failed_read($file->get_contenthash());
         }
 
         return $filehandle;

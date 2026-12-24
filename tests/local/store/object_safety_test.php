@@ -397,6 +397,100 @@ final class object_safety_test extends testcase {
     }
 
     /**
+     * The ways to read a whole file.
+     *
+     * @return array
+     */
+    public static function failed_read_provider(): array {
+        return [
+            'readfile()' => ['readfile'],
+            'readfile() of the S3 file system' => ['s3readfile'],
+            'get_content()' => ['get_content'],
+            'get_content_file_handle() for gzopen' => ['gzopen'],
+        ];
+    }
+
+    /**
+     * Read a file whose object cannot be opened; what the reader answers is not looked at.
+     *
+     * @param string $reader One of failed_read_provider().
+     * @param \stored_file $file
+     * @return void
+     */
+    private function read_without_success(string $reader, \stored_file $file): void {
+        // PHPUnit fails on the warning of a path that cannot be opened.
+        set_error_handler(static fn(): bool => true, E_WARNING);
+        try {
+            switch ($reader) {
+                case 'readfile':
+                    $this->filesystem->readfile($file);
+                    break;
+                case 's3readfile':
+                    $filesystem = new class extends s3\file_system {
+                        /**
+                         * Builds the store client.
+                         *
+                         * @param \stdClass $config
+                         * @return controllable_test_client
+                         */
+                        protected function initialise_external_client($config) {
+                            return new controllable_test_client($config);
+                        }
+                    };
+                    try {
+                        $filesystem->readfile($file);
+                        $this->fail('The S3 file system reports a file it cannot read.');
+                    } catch (\file_exception $e) {
+                        $this->assertSame('storedfilecannotreadfile', $e->errorcode);
+                    }
+                    break;
+                case 'get_content':
+                    $this->assertEmpty($this->filesystem->get_content($file));
+                    break;
+                case 'gzopen':
+                    $this->assertFalse($this->filesystem->get_content_file_handle($file, \stored_file::FILE_HANDLE_GZOPEN));
+                    break;
+            }
+        } finally {
+            restore_error_handler();
+        }
+    }
+
+    /**
+     * A file that cannot be read during an outage is not recorded as missing, and the store is asked about it at most
+     * once; the same failure with a store that says the object is absent (control) is recorded.
+     *
+     * @param string $reader One of failed_read_provider().
+     */
+    #[DataProvider('failed_read_provider')]
+    public function test_failed_read_during_an_outage_records_nothing(string $reader): void {
+        $file = $this->create_remote_file('read by a user during an outage');
+        // The path cannot be opened, as when the store answers 503.
+        $externalpath = $this->get_external_path_from_hash($file->get_contenthash());
+        $this->assertTrue(rename($externalpath, $externalpath . '.unreachable'));
+        controllable_test_client::$failure = new \Exception('HTTP 503');
+        controllable_test_client::$asked = 0;
+
+        $this->read_without_success($reader, $file);
+        $this->assertSame(OBJECT_LOCATION_EXTERNAL, $this->recorded_location($file));
+        $this->assertDebuggingCalled();
+        $this->assertSame(1, controllable_test_client::$asked);
+
+        // The next reader does not wait for the question; the fetch before a gzopen asks one of its own.
+        if ($reader !== 'gzopen') {
+            $this->read_without_success($reader, $file);
+            $this->assertDebuggingNotCalled();
+            $this->assertSame(1, controllable_test_client::$asked);
+            $this->assertSame(OBJECT_LOCATION_EXTERNAL, $this->recorded_location($file));
+        }
+
+        controllable_test_client::reset();
+        \cache::make('tool_objectfs', 'storedown')->purge();
+        $this->read_without_success($reader, $file);
+        $this->assertSame(OBJECT_LOCATION_ERROR, $this->recorded_location($file));
+    }
+
+    /**
      * "Prefer external objects" reads the local copy while the store does not answer.
      */
     public function test_preferexternal_reads_the_local_copy_during_an_outage(): void {

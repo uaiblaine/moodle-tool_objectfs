@@ -105,7 +105,8 @@ FORK.md                                   branch model, sync procedure, patch le
 - **Ask the client, not the stream wrapper, whether an object exists.** `is_readable('s3://...')` is a silent false
   for any failure. `object_client::object_exists()` answers false only for the store's own "not found";
   `is_file_readable_externally_by_hash()` throws `storage_exception` for the rest, and every caller says what an
-  outage means for it (`FORK.md` P31).
+  outage means for it (`FORK.md` P31). A reader that failed calls `check_object_after_failed_read()`; it never writes
+  `OBJECT_LOCATION_ERROR` itself.
 - **A file gets its final filedir name only once its SHA-1 is checked** (PHP's `copy()` returns true for a source that
   ends early), and leaves the filedir through `delete_local_file_from_hash()`, never `unlink()`: the deletion may be
   rolled back (`FORK.md` P27, P29). The deleter's own `unlink()` is the exception, after its check of the external copy.
