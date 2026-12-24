@@ -48,6 +48,7 @@ class client extends object_client_base {
             require_once($this->autoloader);
             $this->maxupload = OBJECTFS_BYTES_IN_TERABYTE * 5;
             $this->containername = $config->openstack_container;
+            // phpcs:ignore moodle.PHP.ForbiddenFunctions.Found -- The plugin's own value: no page or service writes it.
             $config->openstack_authtoken = unserialize($config->openstack_authtoken);
             $this->config = $config;
         } else {

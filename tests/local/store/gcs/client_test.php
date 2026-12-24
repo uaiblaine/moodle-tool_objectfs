@@ -743,6 +743,7 @@ final class client_test extends \advanced_testcase {
             set_config($name, $value, 'tool_objectfs');
         }
 
+        // phpcs:ignore moodle.PHP.ForbiddenFunctions.Found -- The round trip is what this test is about.
         $client = unserialize(serialize(new client(manager::get_objectfs_config())));
 
         $this->assertTrue($client->is_configured(manager::get_objectfs_config()));
@@ -1114,14 +1115,17 @@ final class client_test extends \advanced_testcase {
         if (!$cdnconfigured) {
             $config->gcs_cdn_key = '';
         }
-        $client = new client($config);
+        // Stored as the video it is served as, so the rule of the stored type lets it through.
+        $client = $this->mocked_client([new Result(['ContentType' => 'video/mp4'])], [], [], $config);
 
         $url = $client->generate_presigned_url(self::HASH, [
             'Expires' => time() + HOURSECS,
             'Content-Disposition' => $disposition,
+            'Content-Type' => 'video/mp4',
         ])->url->out(false);
 
         $this->assertStringStartsWith('https://storage.googleapis.com/moodle-files/', $url);
+        $this->assertDebuggingNotCalled();
     }
 
     /**
