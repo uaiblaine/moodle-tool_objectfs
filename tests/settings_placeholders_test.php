@@ -117,8 +117,8 @@ final class settings_placeholders_test extends \advanced_testcase {
         })($root . '/lang/en/tool_objectfs.php');
 
         // The control: the scan reads each shape of a call, and passes one that has a value.
-        $fake = "get_string('one', 'tool_objectfs'); new lang_string(\n'two',\n'tool_objectfs'\n); get_string('one', 'tool_objectfs', 5);"
-            . " get_string('plain', 'tool_objectfs');";
+        $fake = "get_string('one', 'tool_objectfs'); new lang_string(\n'two',\n'tool_objectfs'\n);"
+            . " get_string('one', 'tool_objectfs', 5); get_string('plain', 'tool_objectfs');";
         $this->assertSame(
             ['one', 'two'],
             self::calls_without_a_value($fake, ['one' => 'At {$a}', 'two' => 'By {$a->who}', 'plain' => 'Text'])
