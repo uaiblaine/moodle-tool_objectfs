@@ -141,6 +141,26 @@ abstract class object_client_base implements object_client {
     }
 
     /**
+     * Whether proxy_range_request() serves ranges of a file of this size, by the settings alone.
+     *
+     * @param int $filesize
+     * @return bool
+     */
+    public function proxies_range_requests(int $filesize): bool {
+        return false;
+    }
+
+    /**
+     * Whether the store holds the object of a content hash.
+     *
+     * @param string $contenthash
+     * @return bool|null Null: this client cannot tell an absent object from a failure.
+     */
+    public function object_exists(string $contenthash): ?bool {
+        return null;
+    }
+
+    /**
      * Test proxy range request.
      *
      * @param  object  $filesystem  Filesystem to be tested.

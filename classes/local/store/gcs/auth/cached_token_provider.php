@@ -77,7 +77,7 @@ abstract class cached_token_provider implements token_provider {
      * @return \cache_application
      */
     protected static function get_cache(): \cache_application {
-        return \cache::make_from_params(\cache_store::MODE_APPLICATION, 'tool_objectfs', 'gcstoken', [], ['simplekeys' => true]);
+        return \cache::make('tool_objectfs', 'gcstoken');
     }
 
     /**

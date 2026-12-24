@@ -639,7 +639,48 @@ final class client_test extends \advanced_testcase {
      * The whole body reaches the output, across chunk boundaries.
      */
     public function test_send_object_range_streams_the_body(): void {
-        $client = new class (self::config()) extends client {
+        $client = self::range_client();
+        $content = str_repeat('a', client::RANGE_CHUNK) . 'tail';
+        $result = new Result([
+            'Body' => \GuzzleHttp\Psr7\Utils::streamFor($content),
+            'ContentRange' => 'bytes 0-' . (strlen($content) - 1) . '/9999999',
+            'ContentLength' => strlen($content),
+        ]);
+
+        $this->expectOutputString($content);
+        $client->send($result);
+        $this->assertSame('HTTP/1.1 206 Partial Content', $client->sentheaders[0]);
+        $this->assertContains('Content-Length: ' . strlen($content), $client->sentheaders);
+    }
+
+    /**
+     * A store that stalls in the middle of a range ends the response instead of holding the worker.
+     */
+    public function test_send_object_range_stops_when_the_store_stalls(): void {
+        $chunks = ['first ', '', 'never read'];
+        $body = \GuzzleHttp\Psr7\FnStream::decorate(\GuzzleHttp\Psr7\Utils::streamFor(''), [
+            'eof' => function () use (&$chunks): bool {
+                return $chunks === [];
+            },
+            'read' => function () use (&$chunks): string {
+                return array_shift($chunks);
+            },
+            'getMetadata' => function (?string $key = null) use (&$chunks): bool {
+                return $key === 'timed_out' && count($chunks) === 1;
+            },
+        ]);
+
+        $this->expectOutputString('first ');
+        self::range_client()->send(new Result(['Body' => $body, 'ContentRange' => 'bytes 0-15/16', 'ContentLength' => 16]));
+    }
+
+    /**
+     * A client that sends a range and records its headers.
+     *
+     * @return client
+     */
+    private static function range_client(): client {
+        return new class (self::config()) extends client {
             /** @var string[] Header lines sent. */
             public array $sentheaders = [];
 
@@ -663,17 +704,6 @@ final class client_test extends \advanced_testcase {
                 $this->sentheaders = $headers;
             }
         };
-        $content = str_repeat('a', client::RANGE_CHUNK) . 'tail';
-        $result = new Result([
-            'Body' => \GuzzleHttp\Psr7\Utils::streamFor($content),
-            'ContentRange' => 'bytes 0-' . (strlen($content) - 1) . '/9999999',
-            'ContentLength' => strlen($content),
-        ]);
-
-        $this->expectOutputString($content);
-        $client->send($result);
-        $this->assertSame('HTTP/1.1 206 Partial Content', $client->sentheaders[0]);
-        $this->assertContains('Content-Length: ' . strlen($content), $client->sentheaders);
     }
 
     /**
@@ -713,6 +743,7 @@ final class client_test extends \advanced_testcase {
             set_config($name, $value, 'tool_objectfs');
         }
 
+        // phpcs:ignore moodle.PHP.ForbiddenFunctions.Found -- The round trip is what this test is about.
         $client = unserialize(serialize(new client(manager::get_objectfs_config())));
 
         $this->assertTrue($client->is_configured(manager::get_objectfs_config()));
@@ -906,7 +937,7 @@ final class client_test extends \advanced_testcase {
      * Inline media goes through the CDN, without response overrides by default.
      */
     public function test_inline_media_goes_through_the_cdn(): void {
-        $client = new client(self::cdn_config());
+        $client = $this->mocked_client([new Result(['ContentType' => 'video/mp4'])], [], [], self::cdn_config());
 
         $url = $client->generate_presigned_url(self::HASH, [
             'Expires' => time() + HOURSECS,
@@ -925,7 +956,7 @@ final class client_test extends \advanced_testcase {
     public function test_cdn_file_names_are_signed_when_enabled(): void {
         $config = self::cdn_config();
         $config->gcs_cdn_filenames = 1;
-        $client = new client($config);
+        $client = $this->mocked_client([new Result(['ContentType' => 'video/mp4'])], [], [], $config);
 
         $url = $client->generate_presigned_url(self::HASH, [
             'Expires' => time() + HOURSECS,
@@ -935,6 +966,126 @@ final class client_test extends \advanced_testcase {
 
         $this->assertStringStartsWith('https://media.example.org/', $url);
         $this->assertStringContainsString('response-content-disposition=inline%3B%20filename%3D%22lecture.mp4%22', $url);
+    }
+
+    /**
+     * Stored types that send an inline .mp4 or .svg to Cloud Storage, whose URL states the type of the response.
+     *
+     * @return array
+     */
+    public static function stored_type_provider(): array {
+        return [
+            'same type (control)' => ['video/mp4', 'lecture.mp4', 'video/mp4', true],
+            'same type with parameters (control)' => ['Video/MP4; codecs=x', 'lecture.mp4', 'video/mp4', true],
+            'image (control)' => ['image/png', 'photo.png', 'image/png', true],
+            'stored as a page' => ['text/html', 'clip.mp4', 'video/mp4', false],
+            'stored as something unknown' => ['', 'clip.mp4', 'video/mp4', false],
+            'served as a page' => ['text/html', 'clip.mp4', 'text/html', false],
+            'SVG stored before the rule' => ['image/svg+xml', 'drawing.svg', 'image/svg+xml', false],
+            'object absent' => [null, 'clip.mp4', 'video/mp4', false],
+        ];
+    }
+
+    /**
+     * The CDN answers with the stored type, so it only gets files stored as the type they are served with.
+     *
+     * @param string|null $stored Content-Type of the object, null when there is none.
+     * @param string $filename
+     * @param string $served Content-Type of the response.
+     * @param bool $cdn Whether the URL is the CDN's.
+     */
+    #[DataProvider('stored_type_provider')]
+    public function test_cdn_serves_only_files_stored_as_they_are_served(
+        ?string $stored,
+        string $filename,
+        string $served,
+        bool $cdn
+    ): void {
+        $answers = $stored === null ? [self::s3_error('NotFound', 404), null] : [new Result(['ContentType' => $stored])];
+        $client = $this->mocked_client($answers, [], [], self::cdn_config());
+
+        $url = $client->generate_presigned_url(self::HASH, [
+            'Expires' => time() + HOURSECS,
+            'Content-Disposition' => 'inline; filename="' . $filename . '"',
+            'Content-Type' => $served,
+        ])->url->out(false);
+
+        $this->assertStringStartsWith($cdn ? 'https://media.example.org/' : 'https://storage.googleapis.com/', $url);
+        if (!$cdn) {
+            $this->assertStringContainsString('response-content-type=' . rawurlencode($served), $url);
+        }
+    }
+
+    /**
+     * The check that the object exists, which every redirect makes first, already brought its type.
+     */
+    public function test_stored_type_is_read_once(): void {
+        $client = $this->mocked_client([new Result(['ContentType' => 'video/mp4'])], [], [], self::cdn_config());
+
+        $this->assertTrue($client->object_exists(self::HASH));
+        $url = $client->generate_presigned_url(self::HASH, [
+            'Content-Disposition' => 'inline; filename="lecture.mp4"',
+            'Content-Type' => 'video/mp4',
+        ])->url->out(false);
+
+        $this->assertStringStartsWith('https://media.example.org/', $url);
+        $this->assertCount(1, $this->commands);
+    }
+
+    /**
+     * Types as uploaded and as stored.
+     *
+     * @return array
+     */
+    public static function upload_type_provider(): array {
+        return [
+            ['text/html', 'application/octet-stream'],
+            ['application/xhtml+xml', 'application/octet-stream'],
+            ['image/svg+xml', 'application/octet-stream'],
+            ['text/xml; charset=utf-8', 'application/octet-stream'],
+            ['application/xml', 'application/octet-stream'],
+            ['text/javascript', 'application/octet-stream'],
+            ['video/mp4', 'video/mp4'],
+            ['application/pdf', 'application/pdf'],
+            [
+                'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+            ],
+        ];
+    }
+
+    /**
+     * Nothing a browser would run is stored under the type that makes it run.
+     *
+     * @param string $mimetype
+     * @param string $stored
+     */
+    #[DataProvider('upload_type_provider')]
+    public function test_active_types_are_stored_as_octet_stream(string $mimetype, string $stored): void {
+        $client = $this->mocked_client([null]);
+
+        $client->upload_to_s3($this->temp_file('content'), self::HASH, $mimetype);
+
+        $this->assertSame($stored, $this->requests[0]->getHeaderLine('Content-Type'));
+    }
+
+    /**
+     * The token and signed URL caches have a lifetime, which core ignores for an ad-hoc definition.
+     */
+    public function test_caches_have_a_lifetime(): void {
+        $definition = new \ReflectionMethod(\cache::class, 'get_definition');
+        $tokens = (new \ReflectionMethod(auth\cached_token_provider::class, 'get_cache'))->invoke(null);
+        $this->assertSame(3600, $definition->invoke($tokens)->get_ttl());
+
+        // The client's own use of the cache: the entry it writes is in the declared one.
+        $this->resetAfterTest();
+        $urls = \cache::make('tool_objectfs', 'gcssignedurl');
+        $this->assertSame(21600, $definition->invoke($urls)->get_ttl());
+        $client = $this->mocked_client([], [], [], self::oauth_config(), self::fixed_tokens());
+        \curl::mock_response(json_encode(['keyId' => 'k', 'signedBlob' => base64_encode('first')]));
+        $signedurl = $client->generate_presigned_url(self::HASH, ['Expires' => time() + HOURSECS]);
+        $key = sha1(json_encode(['moodle@project.iam.gserviceaccount.com', 'moodle-files', 'site/ab/cd/' . self::HASH, []]));
+        $this->assertSame($signedurl->expiresat, $urls->get($key)['expires']);
     }
 
     /**
@@ -964,14 +1115,17 @@ final class client_test extends \advanced_testcase {
         if (!$cdnconfigured) {
             $config->gcs_cdn_key = '';
         }
-        $client = new client($config);
+        // Stored as the video it is served as, so the rule of the stored type lets it through.
+        $client = $this->mocked_client([new Result(['ContentType' => 'video/mp4'])], [], [], $config);
 
         $url = $client->generate_presigned_url(self::HASH, [
             'Expires' => time() + HOURSECS,
             'Content-Disposition' => $disposition,
+            'Content-Type' => 'video/mp4',
         ])->url->out(false);
 
         $this->assertStringStartsWith('https://storage.googleapis.com/moodle-files/', $url);
+        $this->assertDebuggingNotCalled();
     }
 
     /**

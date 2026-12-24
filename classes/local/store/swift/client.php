@@ -48,6 +48,7 @@ class client extends object_client_base {
             require_once($this->autoloader);
             $this->maxupload = OBJECTFS_BYTES_IN_TERABYTE * 5;
             $this->containername = $config->openstack_container;
+            // phpcs:ignore moodle.PHP.ForbiddenFunctions.Found -- The plugin's own value: no page or service writes it.
             $config->openstack_authtoken = unserialize($config->openstack_authtoken);
             $this->config = $config;
         } else {
@@ -480,9 +481,10 @@ class client extends object_client_base {
      * Deletes a file (object) within openstack swift storage.
      *
      * @param string $fullpath full path to file to be deleted
+     * @return bool The stream wrapper takes a 404 as deleted.
      */
     public function delete_file($fullpath) {
-        unlink($fullpath);
+        return unlink($fullpath);
     }
 
     /**

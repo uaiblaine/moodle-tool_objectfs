@@ -73,6 +73,8 @@ final class object_status_test extends \tool_objectfs\tests\testcase {
      */
     public function test_object_status_history_table_location(): void {
         global $CFG;
+        // The filedir and delta rows.
+        set_config('filedirreport', 1, 'tool_objectfs');
         objectfs_report::generate_status_report();
         $reports = objectfs_report::get_report_ids();
         $table = new object_status_history_table('location', key($reports));
@@ -143,6 +145,52 @@ final class object_status_test extends \tool_objectfs\tests\testcase {
         $this->assertEquals(1, $row['duplicated_count']);
         $this->assertEquals(1, $row['external_count']);
         $this->assertEquals(3, $row['total_count']);
+    }
+
+    /**
+     * A report made without reading the filedir shows no filedir figures, not the whole filedir as a difference; one
+     * that read it (control) shows both.
+     */
+    public function test_object_location_history_table_without_the_filedir(): void {
+        global $DB, $CFG;
+        $DB->delete_records('files');
+        $this->create_local_file('local file');
+        $shown = [];
+        foreach ([0, 1] as $filedirreport) {
+            set_config('filedirreport', $filedirreport, 'tool_objectfs');
+            $DB->delete_records('tool_objectfs_reports');
+            objectfs_report::generate_status_report();
+            $table = new object_location_history_table();
+            $table->define_baseurl($CFG->wwwroot);
+            $table->setup();
+            $table->query_db(100, false);
+            $row = reset($table->rawdata);
+            $this->assertEquals(1, $row['local_count']);
+            $shown[$filedirreport] = [$row['filedir_count'], $row['delta_count'], $table->filedirsizes, $table->deltasizes];
+        }
+        $this->assertSame(['-', '-', [null], [null]], $shown[0]);
+        $this->assertSame(['0', '1', [0], [0]], $shown[1]);
+    }
+
+    /**
+     * The task makes a report only while the background tasks are on, and by default once a day.
+     *
+     * @covers \tool_objectfs\task\generate_status_report
+     */
+    public function test_generate_status_report_task(): void {
+        set_config('enabletasks', 0, 'tool_objectfs');
+        ob_start();
+        (new \tool_objectfs\task\generate_status_report())->execute();
+        ob_end_clean();
+        $this->assertCount(0, objectfs_report::get_report_ids());
+
+        set_config('enabletasks', 1, 'tool_objectfs');
+        (new \tool_objectfs\task\generate_status_report())->execute();
+        $this->assertCount(1, objectfs_report::get_report_ids());
+
+        $task = \core\task\manager::get_default_scheduled_task(\tool_objectfs\task\generate_status_report::class);
+        $this->assertMatchesRegularExpression('/^\d+$/', $task->get_hour());
+        $this->assertMatchesRegularExpression('/^\d+$/', $task->get_minute());
     }
 
     /**

@@ -85,6 +85,12 @@ class client extends s3_client {
     /** @var string File types served through Cloud CDN by default. */
     const CDN_DEFAULT_TYPES = 'web_audio,web_image,web_video';
 
+    /** @var string Media types a browser runs as a document or a script: HTML, SVG, any other XML, JavaScript. */
+    const ACTIVE_TYPES_PATTERN = '~html|svg|script|xslt?|(^|[/+.-])xml($|-)~';
+
+    /** @var array|null Content hash and stored media type of the object asked about last. */
+    private ?array $laststored = null;
+
     /**
      * Constructor.
      *
@@ -237,10 +243,11 @@ class client extends s3_client {
             'credentials' => self::get_authmode($config) === self::AUTH_HMAC
                 ? ['key' => $config->gcs_hmac_key, 'secret' => $config->gcs_hmac_secret]
                 : false,
+            'http' => self::HTTP_TIMEOUTS,
         ];
 
         if (!empty($config->useproxy)) {
-            $options['http'] = ['proxy' => $this->get_proxy_string()];
+            $options['http'] += ['proxy' => $this->get_proxy_string()];
         }
 
         return $options;
@@ -294,7 +301,10 @@ class client extends s3_client {
      * @return array Options for \Aws\S3\ObjectUploader.
      */
     protected function get_uploader_options(string $mimetype): array {
-        $params = ['ContentType' => $mimetype];
+        // Every signed Cloud Storage URL states the type of its response; a Cloud CDN URL cannot, so nothing a browser
+        // would run is stored under a type that makes it run.
+        $active = self::is_active_type(self::media_type($mimetype));
+        $params = ['ContentType' => $active ? 'application/octet-stream' : $mimetype];
         // Objects are named by their content, so they never change: any lifetime is safe for them. The setting only
         // takes directive characters; a value that holds anything else (a line break) is not sent.
         $cachecontrol = trim((string)($this->config->gcs_cachecontrol ?? ''));
@@ -324,7 +334,7 @@ class client extends s3_client {
             $result = $this->client->headObject([
                 'Bucket' => $this->bucket,
                 'Key' => $this->bucketkeyprefix . $this->get_filepath_from_hash($contenthash),
-            ]);
+            ] + self::HEAD_OPTIONS);
         } catch (\Aws\Exception\AwsException $e) {
             return false;
         }
@@ -428,7 +438,7 @@ class client extends s3_client {
      */
     public function generate_presigned_url($contenthash, $headers = []) {
         $cdn = $this->is_served_through_cdn($headers) ? $this->get_cdn_signer() : null;
-        if ($cdn !== null) {
+        if ($cdn !== null && $this->is_stored_as_served($contenthash, $headers)) {
             $expires = $this->get_expiration_time(time(), manager::get_header($headers, 'Expires'));
             $key = $this->bucketkeyprefix . $this->get_filepath_from_hash($contenthash);
             $query = !empty($this->config->gcs_cdn_filenames) ? $this->get_response_header_overrides($headers) : [];
@@ -522,6 +532,71 @@ class client extends s3_client {
     }
 
     /**
+     * Whether the CDN, which answers with the stored type, gives the browser the type Moodle serves the file as.
+     *
+     * The same content can be stored under another file's type: a page uploaded as .html and served as .mp4 would
+     * open as a page on the CDN's host. Types a browser runs never go through the CDN, whatever is stored.
+     *
+     * @param string $contenthash File content hash.
+     * @param array $headers Response headers set so far.
+     * @return bool
+     */
+    protected function is_stored_as_served(string $contenthash, array $headers): bool {
+        $type = self::media_type(manager::get_header($headers, 'Content-Type'));
+        return $type !== '' && !self::is_active_type($type) && $this->get_stored_type($contenthash) === $type;
+    }
+
+    /**
+     * The media type an object is stored with, from the store itself: objects uploaded earlier keep their type.
+     *
+     * @param string $contenthash File content hash.
+     * @return string Empty when it is not known.
+     */
+    private function get_stored_type(string $contenthash): string {
+        if (($this->laststored['hash'] ?? '') !== $contenthash) {
+            try {
+                $this->head_object($contenthash);
+            } catch (\Exception $e) {
+                debugging('objectfs: stored type of ' . $contenthash . ' unknown: ' . $e->getMessage(), DEBUG_DEVELOPER);
+                return '';
+            }
+        }
+        return $this->laststored['type'];
+    }
+
+    /**
+     * The metadata of an object; its type is kept, because the redirect to the CDN that follows needs it.
+     *
+     * @param string $contenthash
+     * @return \Aws\ResultInterface|null
+     */
+    protected function head_object(string $contenthash): ?\Aws\ResultInterface {
+        $result = parent::head_object($contenthash);
+        $this->laststored = ['hash' => $contenthash, 'type' => self::media_type((string)($result['ContentType'] ?? ''))];
+        return $result;
+    }
+
+    /**
+     * A Content-Type value without its parameters, in lower case.
+     *
+     * @param string $contenttype
+     * @return string
+     */
+    private static function media_type(string $contenttype): string {
+        return strtolower(trim(explode(';', $contenttype, 2)[0]));
+    }
+
+    /**
+     * Whether a browser runs content of this type.
+     *
+     * @param string $type Media type in lower case, without parameters.
+     * @return bool
+     */
+    private static function is_active_type(string $type): bool {
+        return (bool)preg_match(self::ACTIVE_TYPES_PATTERN, $type);
+    }
+
+    /**
      * Signing methods offered on this store's settings page, by setting value (settings.php, FORK.md P18).
      *
      * 's3' keeps the select's default value and means "signed by Cloud Storage" here.
@@ -554,13 +629,7 @@ class client extends s3_client {
             return [(new v4_signer($signer))->sign_url($this->bucket, $key, $expires - $signedat, $query, $signedat), $expires];
         }
 
-        $cache = \cache::make_from_params(
-            \cache_store::MODE_APPLICATION,
-            'tool_objectfs',
-            'gcssignedurl',
-            [],
-            ['simplekeys' => true, 'ttl' => v4_signer::MAX_EXPIRES]
-        );
+        $cache = \cache::make('tool_objectfs', 'gcssignedurl');
         $cachekey = sha1(json_encode([$signer->get_email(), $this->bucket, $key, $query]));
         $cached = $cache->get($cachekey);
         $now = time();
@@ -672,7 +741,7 @@ class client extends s3_client {
      * @throws \file_exception When the range cannot be read.
      */
     public function proxy_range_request(\stored_file $file, $ranges) {
-        if (empty($this->config->proxyrangerequests) || $file->get_filesize() < self::MAX_TEMP_LIMIT) {
+        if (!$this->proxies_range_requests($file->get_filesize())) {
             return false;
         }
 
@@ -725,7 +794,13 @@ class client extends s3_client {
 
         $body = $result['Body'];
         while (!$body->eof()) {
-            echo $body->read(self::RANGE_CHUNK);
+            $chunk = $body->read(self::RANGE_CHUNK);
+            if ($chunk === '' && $body->getMetadata('timed_out')) {
+                // The store stalled for the client's read_timeout. The browser sees an answer shorter than its
+                // Content-Length and asks again.
+                break;
+            }
+            echo $chunk;
         }
     }
 

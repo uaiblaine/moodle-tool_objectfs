@@ -25,6 +25,7 @@
 namespace tool_objectfs\local\store\gcs\signing;
 
 use tool_objectfs\local\store\gcs\auth\token_provider;
+use tool_objectfs\local\store\verified_curl;
 
 /**
  * Signs through IAM Credentials signBlob, for a service account whose key Moodle never sees.
@@ -71,10 +72,7 @@ class iam_blob_signer implements blob_signer {
             throw new \moodle_exception('settings:gcs:autherror', 'tool_objectfs', '', 'signBlob', 'invalid service account email');
         }
 
-        global $CFG;
-        // Cron tasks reach this without get_file_storage(), so filelib is not loaded.
-        require_once($CFG->libdir . '/filelib.php');
-        $curl = new \curl();
+        $curl = verified_curl::create();
         $curl->setHeader([
             'Authorization: Bearer ' . $this->tokens->get_token(),
             'Content-Type: application/json',

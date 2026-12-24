@@ -551,6 +551,9 @@ final class object_file_system_test extends tests\testcase {
     public function test_object_storage_deleter_can_delete_object_if_enabledelete_is_on_and_object_is_duplicated(): void {
         global $CFG;
 
+        // Inside a transaction the object would wait for the commit.
+        $this->preventResetByRollback();
+
         $CFG->forced_plugin_settings['tool_objectfs']['deleteexternal'] = TOOL_OBJECTFS_DELETE_EXTERNAL_FULL;
         $this->filesystem = new test_file_system();
         $file = $this->create_duplicated_file();
@@ -576,6 +579,9 @@ final class object_file_system_test extends tests\testcase {
 
     public function test_object_storage_deleter_can_delete_object_if_enabledelete_is_on_and_object_is_remote(): void {
         global $CFG;
+
+        // Inside a transaction the object would wait for the commit.
+        $this->preventResetByRollback();
 
         $CFG->forced_plugin_settings['tool_objectfs']['deleteexternal'] = TOOL_OBJECTFS_DELETE_EXTERNAL_FULL;
         $this->filesystem = new test_file_system();
@@ -1026,6 +1032,16 @@ final class object_file_system_test extends tests\testcase {
             ['bytes=0-49/100', 100, (object)['rangefrom' => 0, 'rangeto' => 49, 'length' => 50]],
             ['bytes=50-', 100, (object)['rangefrom' => 50, 'rangeto' => 99, 'length' => 50]],
             ['bytes=50-80/100', 100, (object)['rangefrom' => 50, 'rangeto' => 80, 'length' => 31]],
+            ['bytes=-30', 100, (object)['rangefrom' => 70, 'rangeto' => 99, 'length' => 30]],
+            ['bytes=-500', 100, (object)['rangefrom' => 0, 'rangeto' => 99, 'length' => 100]],
+            ['bytes=50-500', 100, (object)['rangefrom' => 50, 'rangeto' => 99, 'length' => 50]],
+            ['bytes=-6000000', 10000000, (object)['rangefrom' => 4000000, 'rangeto' => 9242879, 'length' => 5242880]],
+            ['bytes=100-', 100, false],
+            ['bytes=200-300', 100, false],
+            ['bytes=-0', 100, false],
+            ['bytes=-', 100, false],
+            ['bytes=0-1,5-6', 100, false],
+            ['lines=1', 100, false],
         ];
     }
 

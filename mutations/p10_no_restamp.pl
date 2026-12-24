@@ -1,1 +1,1 @@
-s#if \(\$storedlocation === null \|\| \(int\)\$storedlocation !== OBJECT_LOCATION_ORPHANED\) \{#if (false) {#;
+s#if \(\$wasorphaned !== \(\$newlocation === OBJECT_LOCATION_ORPHANED\)\) \{#if (\$wasorphaned && \$newlocation !== OBJECT_LOCATION_ORPHANED) {#;

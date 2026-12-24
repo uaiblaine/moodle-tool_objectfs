@@ -40,8 +40,9 @@ class mime_type_report_builder extends objectfs_report_builder {
 
         $report = new objectfs_report('mime_type', $reportid);
 
-        $sql = "SELECT sum(filesize) as objectsum, filetype as datakey, count(*) as objectcount
-                FROM (SELECT distinct filesize,
+        // The first column is the key of get_records_sql(): two types may add up to the same size.
+        $sql = "SELECT filetype as datakey, sum(filesize) as objectsum, count(*) as objectcount
+                FROM (SELECT distinct contenthash, filesize,
                         CASE
                             WHEN mimetype = 'application/pdf'                                   THEN 'pdf'
                             WHEN mimetype = 'application/epub+zip'                              THEN 'epub'
@@ -65,7 +66,7 @@ class mime_type_report_builder extends objectfs_report_builder {
                             ELSE         substr(mimetype,0,position('/' IN mimetype))
                         END AS filetype
                         FROM {files}
-                        WHERE mimetype IS NOT NULL) stats
+                        WHERE mimetype IS NOT NULL AND filesize > 0) stats
                 GROUP BY datakey
                 ORDER BY
                 sum(filesize) / 1024, datakey";
