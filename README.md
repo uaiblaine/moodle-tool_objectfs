@@ -105,7 +105,7 @@ See [Pre-Signed URLs Settings](#pre-signed-urls-settings) for configuration opti
 This plugin is GDPR compliant if you enable the deletion of remote objects.
 
 - **Local copies:** the content of a deleted file moves to Moodle's trash directory, which Moodle's own cron empties once a day, as it does without this plugin.
-- **"Delete completely":** the remote object is deleted with the file. When the file is deleted inside a database transaction, or the store does not answer, a background task deletes it soon after and tries again until the store confirms.
+- **"Delete completely":** the remote object is deleted with the file. When the file is deleted inside a database transaction, or the store does not answer, a background task deletes it soon after. A task that fails is tried again, but not for ever: Moodle gives it 12 attempts, further and further apart, shows it as failed under **Site administration > Server > Tasks > Ad hoc tasks**, and discards it some weeks later. If the store was down for longer than that, or the credentials may not delete, the object is still in the store. Set **Max orphaned object age** to more than zero and enable the background tasks: with "Delete completely", the orphan clean-up then deletes the objects left behind once they reach that age, provided the credentials may delete them. At the default of zero nothing else does.
 - **"Delete external file on orphan clean-up":** the remote object is deleted once it has been orphaned for the **Max orphaned object age**. The background tasks must be enabled and that age must not be zero.
 
 ## Installation
