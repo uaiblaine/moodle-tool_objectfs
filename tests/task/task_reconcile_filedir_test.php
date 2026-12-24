@@ -16,6 +16,9 @@
 
 namespace tool_objectfs\task;
 
+use tool_objectfs\local\manager;
+use tool_objectfs\tests\controllable_test_client;
+use tool_objectfs\tests\controllable_test_file_system;
 use tool_objectfs\tests\testcase;
 use tool_objectfs\task\reconcile_filedir;
 
@@ -145,5 +148,92 @@ final class task_reconcile_filedir_test extends testcase {
 
         $this->assertTrue(is_readable($freshpath), 'A file younger than a day must be kept.');
         $this->assertFalse($this->is_locally_readable_by_hash($old->get_contenthash()), 'Control: an old orphan is removed.');
+    }
+
+    /**
+     * Run the task from the start on the controllable store.
+     *
+     * @return string What the task printed.
+     */
+    private function reconcile(): string {
+        $this->enable_filesystem_and_set_tagging(false);
+        set_config('filesystem', '\\' . controllable_test_file_system::class, 'tool_objectfs');
+        set_config('deletelocal', 1, 'tool_objectfs');
+        set_config('minorphanedage', 0, 'tool_objectfs');
+        set_config('reconcile_file_lasthash', '', 'tool_objectfs');
+        ob_start();
+        (new reconcile_filedir())->execute();
+        return ob_get_clean();
+    }
+
+    /**
+     * A truncated file is replaced by the external copy, whatever its recorded location; with no good external copy it
+     * is kept, and its object is not recorded as duplicated.
+     */
+    public function test_reconcile_filedir_repairs_truncated_files(): void {
+        global $DB;
+        controllable_test_client::reset();
+        $files = [];
+        foreach (['external', 'duplicated', 'no row', 'no good copy'] as $case) {
+            $content = str_repeat("$case ", 40);
+            $file = $this->create_duplicated_file($content);
+            $hash = $file->get_contenthash();
+            file_put_contents($this->get_local_path_from_hash($hash), substr($content, 0, 20));
+            if ($case === 'no row') {
+                $DB->delete_records('tool_objectfs_objects', ['contenthash' => $hash]);
+            } else if ($case !== 'duplicated') {
+                manager::update_object_by_hash($hash, OBJECT_LOCATION_EXTERNAL);
+            }
+            if ($case === 'no good copy') {
+                file_put_contents($this->get_external_path_from_hash($hash), 'something else');
+            }
+            $files[$case] = [$file, $content];
+        }
+
+        $this->reconcile();
+
+        foreach ($files as $case => [$file, $content]) {
+            $stored = file_get_contents($this->get_local_path_from_storedfile($file));
+            $object = $DB->get_record('tool_objectfs_objects', ['contenthash' => $file->get_contenthash()], '*', MUST_EXIST);
+            $good = $case !== 'no good copy';
+            $this->assertSame($good ? $content : substr($content, 0, 20), $stored, $case);
+            $this->assertEquals($good ? OBJECT_LOCATION_DUPLICATED : OBJECT_LOCATION_EXTERNAL, $object->location, $case);
+            $this->assertEquals(strlen($content), $object->filesize, $case);
+        }
+    }
+
+    /**
+     * A store that does not answer does not stop the task: the file is registered as local.
+     */
+    public function test_reconcile_filedir_survives_an_outage(): void {
+        global $DB;
+        controllable_test_client::reset();
+        $file = $this->create_local_file('no row and no store');
+        $DB->delete_records('tool_objectfs_objects', ['contenthash' => $file->get_contenthash()]);
+        controllable_test_client::$failure = new \Exception('HTTP 503');
+
+        $output = $this->reconcile();
+
+        $this->assertStringContainsString('Filedir reconciliation complete', $output);
+        $conditions = ['contenthash' => $file->get_contenthash(), 'location' => OBJECT_LOCATION_LOCAL];
+        $this->assertTrue($DB->record_exists('tool_objectfs_objects', $conditions));
+    }
+
+    /**
+     * An unreferenced file goes to the trash, where a request that was using it again still finds it.
+     */
+    public function test_reconcile_filedir_moves_unreferenced_files_to_the_trash(): void {
+        global $DB;
+        controllable_test_client::reset();
+        $file = $this->create_local_file('reused by an open transaction');
+        $row = $DB->get_record('files', ['id' => $file->get_id()]);
+        touch($this->get_local_path_from_storedfile($file), time() - (2 * DAYSECS));
+        $this->delete_draft_files($file->get_contenthash());
+
+        $this->reconcile();
+        $this->assertFalse($this->is_locally_readable_by_hash($file->get_contenthash()));
+
+        $DB->insert_record('files', $row);
+        $this->assertSame('reused by an open transaction', $this->filesystem->get_content($file));
     }
 }

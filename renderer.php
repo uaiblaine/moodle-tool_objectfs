@@ -93,7 +93,12 @@ class tool_objectfs_renderer extends plugin_renderer_base {
             }
 
             $contenthash = $testfile->get_contenthash();
-            $readable = $fs->is_file_readable_externally_by_hash($contenthash);
+            try {
+                $readable = $fs->is_file_readable_externally_by_hash($contenthash);
+            } catch (\tool_objectfs\local\store\storage_exception $e) {
+                // The upload that follows fails as well, and the test reports it.
+                $readable = false;
+            }
             if (!$readable) {
                 $fs->copy_from_local_to_external($contenthash);
             }

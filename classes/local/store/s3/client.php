@@ -28,8 +28,10 @@ namespace tool_objectfs\local\store\s3;
 use admin_setting;
 use coding_exception;
 use tool_objectfs\local\manager;
+use tool_objectfs\local\store\access_denied_exception;
 use tool_objectfs\local\store\object_client_base;
 use tool_objectfs\local\store\signed_url;
+use tool_objectfs\local\store\verified_curl;
 use stdClass;
 use Throwable;
 
@@ -50,6 +52,15 @@ class client extends object_client_base {
     const MAX_TEMP_LIMIT = 2097152;
 
     /**
+     * @var array Guzzle options of every request, in seconds. No total 'timeout': the same client uploads and streams
+     * files of any size. 'read_timeout' bounds a stalled streamed read.
+     */
+    const HTTP_TIMEOUTS = ['connect_timeout' => 3, 'read_timeout' => 60];
+
+    /** @var array SDK options of a HEAD request, which web requests wait for: a total limit and a single retry. */
+    const HEAD_OPTIONS = ['@http' => ['timeout' => 10], '@retries' => 1];
+
+    /**
      * @var mixed
      */
     protected $client;
@@ -64,6 +75,9 @@ class client extends object_client_base {
 
     /** @var string Prefix for bucket keys */
     protected $bucketkeyprefix;
+
+    /** @var bool Whether the bucket is known to exist, so that a 404 is about the object. */
+    private $bucketexists = false;
 
     /** @var string $bucketacl option to set access permission in S3 bucket */
     private $bucketacl;
@@ -195,6 +209,7 @@ class client extends object_client_base {
         $options = [
             'region' => $config->s3_region,
             'version' => AWS_API_VERSION,
+            'http' => self::HTTP_TIMEOUTS,
         ];
 
         if (empty($config->s3_usesdkcreds)) {
@@ -202,7 +217,7 @@ class client extends object_client_base {
         }
 
         if ($config->useproxy) {
-            $options['http'] = ['proxy' => $this->get_proxy_string()];
+            $options['http'] += ['proxy' => $this->get_proxy_string()];
         }
 
         // Support base_url config for aws api compatible endpoints.
@@ -241,7 +256,7 @@ class client extends object_client_base {
             $key = $this->get_filepath_from_hash($contenthash);
             $result = $this->client->headObject([
                             'Bucket' => $this->bucket,
-                            'Key' => $this->bucketkeyprefix . $key]);
+                            'Key' => $this->bucketkeyprefix . $key] + self::HEAD_OPTIONS);
         } catch (\Aws\S3\Exception\S3Exception $e) {
             return false;
         }
@@ -249,6 +264,58 @@ class client extends object_client_base {
         $md5 = trim($result['ETag'], '"'); // Strip quotation marks.
 
         return $md5;
+    }
+
+    /**
+     * Whether the store holds the object of a content hash.
+     *
+     * @param string $contenthash
+     * @return bool|null Null when the client is not configured.
+     * @throws access_denied_exception When the store answers 403.
+     * @throws \Exception When the store does not answer, or answers anything but "there" and "not there".
+     */
+    public function object_exists(string $contenthash): ?bool {
+        if (!$this->is_functional()) {
+            return null;
+        }
+        return $this->head_object($contenthash) !== null;
+    }
+
+    /**
+     * The metadata of an object.
+     *
+     * @param string $contenthash
+     * @return \Aws\ResultInterface|null Null when the store said that the object does not exist.
+     * @throws access_denied_exception When the store answers 403.
+     * @throws \Exception When the store does not answer, or answers anything but "there" and "not there".
+     */
+    protected function head_object(string $contenthash): ?\Aws\ResultInterface {
+        $params = ['Bucket' => $this->bucket, 'Key' => $this->bucketkeyprefix . $this->get_filepath_from_hash($contenthash)];
+        try {
+            return $this->client->headObject($params + self::HEAD_OPTIONS);
+        } catch (\Aws\Exception\AwsException $e) {
+            if ($e->getStatusCode() === 403) {
+                throw new access_denied_exception("The store refused (HTTP 403) to say whether it holds $contenthash: " .
+                    'the credentials are not valid, or may not list the bucket.', 0, $e);
+            }
+            if ($e->getStatusCode() !== 404) {
+                throw $e;
+            }
+        }
+
+        // A HEAD answers 404 for a missing bucket too, where nothing can be said about the object.
+        if (!$this->bucketexists) {
+            try {
+                $this->client->headBucket(['Bucket' => $this->bucket] + self::HEAD_OPTIONS);
+            } catch (\Aws\Exception\AwsException $e) {
+                // 403: the bucket is there, and the credentials may not describe it.
+                if ($e->getStatusCode() !== 403) {
+                    throw $e;
+                }
+            }
+            $this->bucketexists = true;
+        }
+        return null;
     }
 
     /**
@@ -284,10 +351,10 @@ class client extends object_client_base {
      * Deletes a file in S3 storage.
      *
      * @param string $fullpath full path to S3 file.
-     * @return void
+     * @return bool
      */
     public function delete_file($fullpath) {
-        unlink($fullpath);
+        return unlink($fullpath);
     }
 
     /**
@@ -828,6 +895,16 @@ class client extends object_client_base {
     }
 
     /**
+     * Whether proxy_range_request() serves ranges of a file of this size, by the settings alone.
+     *
+     * @param int $filesize
+     * @return bool
+     */
+    public function proxies_range_requests(int $filesize): bool {
+        return !empty($this->config->proxyrangerequests) && $filesize >= self::MAX_TEMP_LIMIT;
+    }
+
+    /**
      * Proxy range request.
      *
      * @param  \stored_file $file    The file to send
@@ -838,7 +915,7 @@ class client extends object_client_base {
      */
     public function proxy_range_request(\stored_file $file, $ranges) {
         // Do not serve files if the feature is disabled or if the file size is less than 2MB.
-        if (empty($this->config->proxyrangerequests) || $file->get_filesize() < self::MAX_TEMP_LIMIT) {
+        if (!$this->proxies_range_requests($file->get_filesize())) {
             return false;
         }
 
@@ -882,7 +959,7 @@ class client extends object_client_base {
         $headers = [
             'Range: bytes=' . $ranges->rangefrom . '-' . $ranges->rangeto,
         ];
-        $curl = new \curl();
+        $curl = verified_curl::create();
         $curl->setopt(['CURLOPT_HTTP_VERSION' => CURL_HTTP_VERSION_1_1]);
         $curl->setopt(['CURLOPT_RETURNTRANSFER' => true]);
         $curl->setopt(['CURLOPT_CONNECTTIMEOUT' => 15]);

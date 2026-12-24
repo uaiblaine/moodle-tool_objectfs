@@ -34,4 +34,23 @@ $definitions = [
         // No reason to not let each node aquire it's own token.
         'canuselocalstore' => true,
     ],
+    // Cloud Storage: OAuth tokens of the service account, shared by every node.
+    'gcstoken' => [
+        'mode' => cache_store::MODE_APPLICATION,
+        'simplekeys' => true,
+        'ttl' => 3600, // 1 hour, the life of a token.
+    ],
+    // Cloud Storage: URLs signed through IAM signBlob, a network call each, shared by every node.
+    'gcssignedurl' => [
+        'mode' => cache_store::MODE_APPLICATION,
+        'simplekeys' => true,
+        'ttl' => 21600, // 6 hours; an entry is reused for at most half the life of its URL.
+    ],
+    // When a node last found the store not answering, for every node.
+    'storedown' => [
+        'mode' => cache_store::MODE_APPLICATION,
+        'simplekeys' => true,
+        'simpledata' => true,
+        'ttl' => 60,
+    ],
 ];

@@ -25,8 +25,8 @@
 
 defined('MOODLE_INTERNAL') || die();
 
-$plugin->version   = 2026111800;
-$plugin->release   = '2026102101+uai.1';
+$plugin->version   = 2026122400;
+$plugin->release   = '2026102101+uai.2';
 $plugin->requires  = 2026100500;
 $plugin->component = 'tool_objectfs';
 $plugin->maturity  = MATURITY_STABLE;

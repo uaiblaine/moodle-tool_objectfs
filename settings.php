@@ -87,7 +87,7 @@ if ($ADMIN->fulltree) {
     $settings->add(new admin_setting_configcheckbox(
         'tool_objectfs/enabletasks',
         new lang_string('settings:enabletasks', 'tool_objectfs'),
-        '',
+        new lang_string('settings:enabletasks_help', 'tool_objectfs'),
         ''
     ));
 
@@ -153,6 +153,13 @@ if ($ADMIN->fulltree) {
         new lang_string('settings:preferexternal', 'tool_objectfs'),
         '',
         ''
+    ));
+
+    $settings->add(new admin_setting_configcheckbox(
+        'tool_objectfs/filedirreport',
+        new lang_string('settings:filedirreport', 'tool_objectfs'),
+        new lang_string('settings:filedirreport_help', 'tool_objectfs'),
+        0
     ));
 
     $settings->add(new admin_setting_heading(
