@@ -184,12 +184,17 @@ class location_report_builder extends objectfs_report_builder {
 
     /**
      * Update location report with the filedir size stats.
+     *
+     * They read every file of the filedir, so they are left out, difference included, unless the setting asks for them.
      * @param objectfs_report $report
      * @param int $totalcount
      * @param int $totalsum
      */
     private function add_filedir_size_stats(objectfs_report &$report, $totalcount, $totalsum) {
         $config = manager::get_objectfs_config();
+        if (empty($config->filedirreport)) {
+            return;
+        }
         $rowcount = 0;
         $rowsum = 0;
         if (!empty($config->filesystem)) {

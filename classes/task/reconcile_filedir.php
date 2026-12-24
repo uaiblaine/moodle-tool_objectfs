@@ -17,6 +17,8 @@
 namespace tool_objectfs\task;
 
 use tool_objectfs\local\manager;
+use tool_objectfs\local\store\object_file_system;
+use tool_objectfs\local\store\storage_exception;
 
 /**
  * Reconciles the filedir.
@@ -25,7 +27,9 @@ use tool_objectfs\local\manager;
  * in lexical hash order and reconciles each file against the database:
  *
  * - Files not referenced in mdl_files that are older than the configured minimum
- *   orphaned age are deleted from disk.
+ *   orphaned age are moved to core's trash, which core empties once a day.
+ * - Files referenced in mdl_files whose size is not the recorded one are checked against their
+ *   content hash and, when damaged, replaced by the external copy.
  * - Files referenced in mdl_files but missing from tool_objectfs_objects are
  *   inserted with their true location: if the file is already in remote storage it is
  *   registered as OBJECT_LOCATION_DUPLICATED (or OBJECT_LOCATION_EXTERNAL), avoiding
@@ -246,7 +250,8 @@ class reconcile_filedir extends task {
                     }
 
                     // Check if file exists in mdl_files.
-                    $fileexists = $DB->record_exists('files', ['contenthash' => $filename]);
+                    $filesize = $DB->get_field('files', 'filesize', ['contenthash' => $filename], IGNORE_MULTIPLE);
+                    $fileexists = $filesize !== false;
 
                     // Not referenced, safe to delete.
                     if (!$fileexists && get_config('tool_objectfs', 'deletelocal')) {
@@ -259,12 +264,17 @@ class reconcile_filedir extends task {
                             continue;
                         }
 
-                        if (!@unlink($fullpath)) {
+                        // The content goes to the trash: a request that has not committed yet may be using it again.
+                        if ($filesystem === null || !$filesystem->delete_local_file_from_hash($filename)) {
                             mtrace("ObjectFS: Failed to delete file {$fullpath}");
                         } else {
                             $deleted++;
                         }
                     } else if ($fileexists) {
+                        // A pull that was cut short left a file that is not its content.
+                        $intact = filesize($fullpath) === (int)$filesize ||
+                            $this->repair($filesystem, $filename, (int)$filesize);
+
                         // File exists in mdl_files, ensure it exists in ObjectFS.
                         $object = $DB->get_record(
                             'tool_objectfs_objects',
@@ -275,22 +285,25 @@ class reconcile_filedir extends task {
                             // If the filesystem is available, check whether the file already
                             // exists remotely so we can register the correct location immediately
                             // and avoid redundant processing by the push task.
+                            $location = OBJECT_LOCATION_LOCAL;
                             if ($filesystem !== null) {
-                                $location = $filesystem->get_object_location_from_hash($filename);
-                            } else {
-                                $location = OBJECT_LOCATION_LOCAL;
+                                try {
+                                    $location = $filesystem->get_object_location_from_hash($filename);
+                                } catch (storage_exception $e) {
+                                    mtrace('ObjectFS: ' . $e->getMessage());
+                                }
                             }
                             $record = (object)[
                                 'contenthash'     => $filename,
                                 'timeduplicated'  => 0,
-                                'filesize'        => filesize($fullpath) ?: null,
+                                'filesize'        => $filesize ?: null,
                             ];
                             manager::upsert_object($record, $location);
                             $inserted++;
                         } else {
                             // If ObjectFS thinks the file is remote-only,
                             // update it so it knows the file is duplicated.
-                            if ($object->location == OBJECT_LOCATION_EXTERNAL) {
+                            if ($intact && $object->location == OBJECT_LOCATION_EXTERNAL) {
                                 manager::upsert_object($object, OBJECT_LOCATION_DUPLICATED);
                                 $updated++;
                             }
@@ -347,6 +360,26 @@ class reconcile_filedir extends task {
             mtrace("ObjectFS: Finished on hash {$lasthash}");
         }
         $this->log_summary($processed, $deleted, $inserted, $updated, $skipped);
+    }
+
+    /**
+     * Replaces a damaged local file by the external copy.
+     *
+     * @param object_file_system|null $filesystem Null when it could not be built.
+     * @param string $contenthash
+     * @param int $filesize Size recorded in {files}.
+     * @return bool Whether the local file is good now.
+     */
+    private function repair(?object_file_system $filesystem, string $contenthash, int $filesize): bool {
+        $lock = $filesystem === null ? false : $filesystem->acquire_object_lock($contenthash);
+        if (!$lock) {
+            return false;
+        }
+        try {
+            return $filesystem->repair_local_copy($contenthash, $filesize);
+        } finally {
+            $lock->release();
+        }
     }
 
     /**

@@ -25,7 +25,10 @@
  */
 
 $string['backportfiletypesclass'] = 'O backport MDL-53240 está ausente. Acompanhe https://github.com/catalyst/moodle-tool_objectfs#applying-core-patches';
+$string['cachedef_gcssignedurl'] = 'URLs assinadas do Cloud Storage';
+$string['cachedef_gcstoken'] = 'Tokens de acesso do Cloud Storage';
 $string['cachedef_openstack_authtoken'] = 'Token de autenticação do OpenStack';
+$string['cachedef_storedown'] = 'Última vez em que o armazenamento de objetos não respondeu';
 $string['check:connection:error'] = 'Não foi possível estabelecer conexão com o armazenamento de objetos: {$a}';
 $string['check:connection:na'] = 'Nenhum cliente de armazenamento de objetos está configurado';
 $string['check:connection:ok'] = 'A conexão com o armazenamento de objetos está funcionando';
@@ -52,9 +55,11 @@ $string['checktagging_status'] = 'Etiquetagem de objetos';
 $string['checktagging_sync_status'] = 'Situação da sincronização de etiquetas de objeto';
 $string['checktoken_expiry'] = 'Expiração do token';
 $string['client_not_available'] = 'O cliente remoto configurado não está disponível. Verifique se ele está instalado corretamente.';
+$string['delete_external_object_task'] = 'Excluir um objeto do armazenamento externo';
 $string['delete_local_empty_directories_task'] = 'Tarefa de exclusão de diretórios locais vazios do sistema de arquivos de objetos';
 $string['delete_local_objects_task'] = 'Tarefa de exclusão de objetos locais do sistema de arquivos de objetos';
 $string['delete_orphaned_object_metadata_task'] = 'Tarefa de exclusão de metadados órfãos do sistema de arquivos de objetos';
+$string['externaldeletefailed'] = 'O armazenamento externo não excluiu o objeto {$a}. A exclusão será tentada novamente.';
 $string['filename:missingfiles'] = 'missingfiles';
 $string['fixturefilemissing'] = 'O arquivo de fixture está ausente';
 $string['generate_status_report_task'] = 'Tarefa de geração do relatório de situação dos objetos';
@@ -177,7 +182,7 @@ $string['settings:deleteerror'] = 'Não foi possível excluir o arquivo de verif
 $string['settings:deleteexternal'] = 'Excluir objetos externos';
 $string['settings:deleteexternal_help'] = 'Exclui os objetos externos quando o arquivo é excluído no Moodle. Isso não é recomendado se você pretende compartilhar um armazenamento de objetos entre vários ambientes, mas é um requisito para conformidade com o GDPR.
 <br/>Excluir o arquivo externo na limpeza de órfãos — exclui o arquivo externo quando a tarefa de exclusão de metadados órfãos roda.
-<br/>Excluir completamente — manda o armazenamento externo excluir o arquivo imediatamente (use com cuidado: se o mesmo arquivo estiver sendo enviado enquanto é excluído, podem ocorrer problemas).';
+<br/>Excluir completamente — manda o armazenamento externo excluir o arquivo imediatamente, ou logo depois por uma tarefa em segundo plano quando há uma transação de banco de dados aberta ou o armazenamento não responde (use com cuidado: se o mesmo arquivo estiver sendo enviado enquanto é excluído, podem ocorrer problemas).';
 $string['settings:deletelocal'] = 'Excluir objetos locais';
 $string['settings:deletelocal_help'] = 'Exclui os objetos locais quando eles já estão no armazenamento externo de objetos, depois do atraso de consistência.';
 $string['settings:deletesuccess'] = 'Foi possível excluir o arquivo do armazenamento de objetos — não é recomendado que o usuário tenha permissão de exclusão. ';
@@ -193,8 +198,15 @@ $string['settings:do:space_help'] = 'Space do DO onde guardar os arquivos.';
 $string['settings:enablelogging'] = 'Ativar registro em tempo real';
 $string['settings:enablelogging_help'] = 'Ativa ou desativa o registro do sistema de arquivos. Escreve informação de diagnóstico no log de erros do PHP. ';
 $string['settings:enabletasks'] = 'Ativar as tarefas de transferência em segundo plano';
-$string['settings:enabletasks_help'] = 'Ativa ou desativa as tarefas do sistema de arquivos de objetos que movem arquivos entre o filedir e o armazenamento externo de objetos.';
+$string['settings:enabletasks_help'] = 'Ativa ou desativa as tarefas do sistema de arquivos de objetos que movem arquivos entre o filedir e o armazenamento externo de objetos. Enquanto estiverem desativadas, o relatório de status dos objetos não é gerado e a limpeza de órfãos não exclui nada do armazenamento externo.';
 $string['settings:error:numeric'] = 'Informe um número maior ou igual a 0.';
+$string['settings:filedirreport'] = 'Comparar o relatório com o filedir';
+$string['settings:filedirreport_help'] = 'Conta os arquivos em disco sempre que o relatório de status dos objetos é gerado e mostra a diferença em relação aos objetos registrados.
+
+- **Ativado**: o relatório lê todas as entradas de arquivo do filedir. Em um filedir grande, principalmente em armazenamento de rede, isso demora e deixa a leitura de arquivos mais lenta para todos.
+- **Desativado**: o relatório é feito somente com o banco de dados, sem as linhas "Filedir" e "Delta".
+
+**Exemplo:** ative para procurar arquivos que o Moodle não registra mais, espere o próximo relatório e desative.';
 $string['settings:filetransferheader'] = 'Configurações de transferência de arquivos';
 $string['settings:fulldelete'] = 'Excluir completamente';
 $string['settings:gcs:autherror'] = 'A autenticação no Google Cloud falhou: {$a}';

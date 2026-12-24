@@ -104,6 +104,10 @@ See [Pre-Signed URLs Settings](#pre-signed-urls-settings) for configuration opti
 
 This plugin is GDPR compliant if you enable the deletion of remote objects.
 
+- **Local copies:** the content of a deleted file moves to Moodle's trash directory, which Moodle's own cron empties once a day, as it does without this plugin.
+- **"Delete completely":** the remote object is deleted with the file. When the file is deleted inside a database transaction, or the store does not answer, a background task deletes it soon after and tries again until the store confirms.
+- **"Delete external file on orphan clean-up":** the remote object is deleted once it has been orphaned for the **Max orphaned object age**. The background tasks must be enabled and that age must not be zero.
+
 ## Installation
 1. If not on Moodle 3.3, backport the file system API. See [Backporting](#backporting)
 2. Setup your remote object storage. See [Remote object storage setup](#amazon-s3)
@@ -308,9 +312,10 @@ swift post <container_name> -w '<project_name>:<storage_username>'
 Go to Site Administration -> Plugins -> Admin tools -> Object storage file system. Descriptions for the various settings are as follows:
 
 ### General Settings
-- **Enable file transfer tasks**: Enable or disable the object file system tasks which move files between the filedir and remote object storage.
+- **Enable file transfer tasks**: Enable or disable the object file system tasks which move files between the filedir and remote object storage. While they are off, the object status report is not generated and the orphan clean-up deletes nothing from remote object storage.
 - **Maximum task runtime**: Background tasks handle the transfer of objects to and from remote object storage. This setting controls the maximum runtime for all object transfer related tasks.
 - **Prefer remote objects**: If a file is stored both locally and in remote object storage, read from remote. This setting is mainly for testing purposes and introduces overhead to check the location.
+- **Compare the report with the filedir**: Read the whole filedir when the daily object status report is generated, and show how it differs from the recorded objects. Off by default: on a large filedir, above all on network storage, it takes long.
 
 ### File Transfer settings
 These settings control the movement of files to and from object storage.

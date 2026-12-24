@@ -75,12 +75,13 @@ class tag_manager {
      * @return bool
      */
     public static function is_tagging_enabled_and_supported(): bool {
-        $enabledinconfig = !empty(get_config('tool_objectfs', 'taggingenabled'));
+        // This is asked for every object that changes location: the client is only built when its answer matters.
+        if (empty(get_config('tool_objectfs', 'taggingenabled'))) {
+            return false;
+        }
 
         $client = manager::get_client(manager::get_objectfs_config());
-        $supportedbyfs = !empty($client) && $client->supports_object_tagging();
-
-        return $enabledinconfig && $supportedbyfs;
+        return !empty($client) && $client->supports_object_tagging();
     }
 
     /**

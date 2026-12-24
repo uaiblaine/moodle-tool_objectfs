@@ -48,7 +48,7 @@ Evidence markers used throughout:
 | Signing select | `settings.php:307-315`, choices `['s3' => 'S3', 'cf' => 'CloudFront']` | Nothing if the new store carries its own signing setting (2 lines optional, E2) |
 | Status checks | `tool_objectfs_status_checks()` [C lib.php:111] | One line per new check (E3), or zero via `admin_setting_check` inside the store section |
 | Config defaults | `manager::get_objectfs_config()` sets a default per key [C manager.php:60-120] | Nothing: the new client reads its keys with `?? default` |
-| Caches | `db/caches.php` | Nothing: `cache::make_from_params()` creates an ad-hoc application cache [C core cache/classes/cache.php:207] |
+| Caches | `db/caches.php` | A definition per cache (`gcstoken`, `gcssignedurl`; `FORK.md` P33). An ad-hoc application cache [C core cache/classes/cache.php:207] was used at first, but core drops its `ttl` [C core cache/classes/definition.php:551], so its entries never leave a Redis store |
 | Lang strings | `lang/en/tool_objectfs.php` | **Unavoidable**: one file per component. Keep the fork's strings in one contiguous block (E4) |
 
 ## 2. Google Cloud Storage
@@ -157,7 +157,7 @@ Moodle's `\curl`". The metadata-server call is the one exception to its defaults
 `curlsecurityblockedhosts` default contains `169.254.169.254` [C admin/settings/security.php:169-178], and
 `metadata.google.internal` resolves there. So that one call uses `new \curl(['ignoresecurity' => true, 'proxy'
 => false])` with the URL **hard-coded** in the class: no setting can point it anywhere, so this is not an SSRF
-surface. Tokens are memoised per request and cached in an ad-hoc MUC application cache. The key is
+surface. Tokens are memoised per request and cached in the MUC application cache `gcstoken`. The key is
 `sha1(mode . identity . scope)`, with no `:` in the key; the cache entry expires 300 s before the token does.
 
 ### 2.4 Settings (store section; keys new, names `gcs_*`)
@@ -216,6 +216,10 @@ Design:
    **V4** URL. Inline media (`video/*`, `audio/*`, `image/*`, PDF viewed inline) goes to the **CDN**. That is the
    traffic where caching pays and the filename barely matters. Setting: `gcs_cdn_filetypes`, a filetypes list
    with the default `web_video, web_audio, web_image`.
+4. **Type rule:** a CDN URL carries no type, so the browser gets the one the object is stored with, which is that of
+   whichever file was uploaded first. A file goes to the CDN only when that type, read from the store by the HEAD every
+   redirect makes first, is the type Moodle serves it as; HTML, SVG, other XML and JavaScript never do, and are stored
+   as `application/octet-stream`. V4 and SigV4 URLs state the type of the response, so they are not affected.
 
 ### 3.3 Dispatch with the fewest upstream edits
 
@@ -457,7 +461,7 @@ Still open (proposed defaults apply until the owner says otherwise):
 - **Two points from that read are documented, not changed:**
   - **F4:** a configured `gcs_serviceaccount` that differs from the attached account signs with the attached
     account's token. The attached account then needs Service Account Token Creator on the configured one.
-  - **F6:** access tokens sit in the shared application cache (`gcstoken`, an ad-hoc definition) for up to an
+  - **F6:** access tokens sit in the shared application cache (`gcstoken`) for up to an
     hour. On a Redis or Memcached store they are readable by anyone who can read that store, which is the same
     trust as the session store.
 - **G3: the signing select.** The CDN is chosen in upstream's own `signingmethod` select (E2, P18), whose choices

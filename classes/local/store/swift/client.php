@@ -480,9 +480,10 @@ class client extends object_client_base {
      * Deletes a file (object) within openstack swift storage.
      *
      * @param string $fullpath full path to file to be deleted
+     * @return bool The stream wrapper takes a 404 as deleted.
      */
     public function delete_file($fullpath) {
-        unlink($fullpath);
+        return unlink($fullpath);
     }
 
     /**

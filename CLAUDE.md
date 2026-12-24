@@ -102,11 +102,20 @@ FORK.md                                   branch model, sync procedure, patch le
   "Sync procedure", says why.
   An incoming upstream savepoint below the fork's version is skipped on fork sites: add a catch-up step
   (`FORK.md` P25).
+- **Ask the client, not the stream wrapper, whether an object exists.** `is_readable('s3://...')` is a silent false
+  for any failure. `object_client::object_exists()` answers false only for the store's own "not found";
+  `is_file_readable_externally_by_hash()` throws `storage_exception` for the rest, and every caller says what an
+  outage means for it (`FORK.md` P31).
+- **A file gets its final filedir name only once its SHA-1 is checked** (PHP's `copy()` returns true for a source that
+  ends early), and leaves the filedir through `delete_local_file_from_hash()`, never `unlink()`: the deletion may be
+  rolled back (`FORK.md` P27, P29). The deleter's own `unlink()` is the exception, after its check of the external copy.
+- A `\curl` of the plugin comes from `verified_curl::create()`; core's default does not verify the certificate.
+- Never put a total `timeout` on a store client: it also moves files of any size.
 
 ## Testing notes
 
 - Store clients are exercised against the `test_file_system` / `unavailable_test_file_system` doubles
-  in `classes/tests/`; real-store integration tests need credentials in `config.php`
+  in `classes/tests/`; `controllable_test_file_system` can fail, refuse deletions and count its calls. Real-store integration tests need credentials in `config.php`
   (`$CFG->phpunit_objectfs_*`, see `TESTING.md`) and are skipped without them.
 
 ## When in doubt
