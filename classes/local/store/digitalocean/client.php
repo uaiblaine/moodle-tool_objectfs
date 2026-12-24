@@ -84,6 +84,7 @@ class client extends s3_client {
             'region' => $config->do_region,
             'endpoint' => 'https://' . $config->do_region . '.digitaloceanspaces.com',
             'version' => AWS_API_VERSION,
+            'http' => self::HTTP_TIMEOUTS,
         ]);
     }
 

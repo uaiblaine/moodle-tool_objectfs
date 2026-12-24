@@ -136,12 +136,21 @@ class client extends object_client_base {
      * Deletes file (blob) in azure blob storage.
      *
      * @param string $fullpath path to azure blob.
+     * @return bool
      */
     public function delete_file($fullpath) {
         $container = $this->container;
         $relativepath = $this->get_relative_path_from_fullpath($fullpath);
 
-        $this->client->deleteBlob($container, $relativepath);
+        try {
+            $this->client->deleteBlob($container, $relativepath);
+        } catch (\Exception $e) {
+            // The SDK's exception carries the HTTP status as its code: 404 is a blob that is already gone.
+            if ((int)$e->getCode() !== 404) {
+                throw $e;
+            }
+        }
+        return true;
     }
 
     /**

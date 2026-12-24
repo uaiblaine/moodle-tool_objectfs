@@ -23,6 +23,7 @@ use tool_objectfs\local\manager;
 use tool_objectfs\local\tag\environment_source;
 use tool_objectfs\local\tag\tag_manager;
 use tool_objectfs\local\tag\tag_source;
+use tool_objectfs\tests\controllable_test_client;
 use tool_objectfs\tests\test_client;
 use tool_objectfs\tests\testcase;
 
@@ -98,6 +99,28 @@ final class tagging_test extends testcase {
         // Ensure < 128 chars, the max length as defined in our docs.
         $this->assertLessThan(128, $count);
         $this->assertGreaterThan(0, $count);
+    }
+
+    /**
+     * With tagging off, an object that changes location builds no store client; with it on (control) one is built.
+     * @covers \tool_objectfs\local\tag\tag_manager::is_tagging_enabled_and_supported
+     */
+    public function test_store_client_is_not_built_when_tagging_is_off(): void {
+        $this->enable_filesystem_and_set_tagging(false);
+        $object = $this->create_duplicated_object('changes location with tagging off');
+        // The name the manager derives for the client of this file system, given to a client that counts itself.
+        set_config('filesystem', '\tool_objectfs\counting_file_system', 'tool_objectfs');
+        if (!class_exists('tool_objectfs\local\store\counting\client', false)) {
+            class_alias(controllable_test_client::class, 'tool_objectfs\local\store\counting\client');
+        }
+        controllable_test_client::reset();
+
+        manager::update_object_by_hash($object->contenthash, OBJECT_LOCATION_EXTERNAL);
+        $this->assertSame(0, controllable_test_client::$built);
+
+        set_config('taggingenabled', 1, 'tool_objectfs');
+        manager::update_object_by_hash($object->contenthash, OBJECT_LOCATION_DUPLICATED);
+        $this->assertSame(1, controllable_test_client::$built);
     }
 
     /**

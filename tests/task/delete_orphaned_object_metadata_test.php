@@ -95,6 +95,25 @@ final class delete_orphaned_object_metadata_test extends \advanced_testcase {
     }
 
     /**
+     * Content back in use starts its minimum age anew: with the age of its orphaning the pusher and the deleter would
+     * move it at once, while the clean-up may still have it in its list. A row that was not orphaned (control) keeps it.
+     */
+    public function test_leaving_orphaned_restamps_timeduplicated(): void {
+        global $DB;
+        $this->resetAfterTest();
+        $old = time() - (40 * DAYSECS);
+        foreach ([OBJECT_LOCATION_ORPHANED, OBJECT_LOCATION_EXTERNAL] as $before) {
+            $hash = sha1("was at $before");
+            $this->insert_object($hash, $before, $old);
+            manager::update_object_by_hash($hash, OBJECT_LOCATION_LOCAL);
+            $stamps[$before] = (int)$DB->get_field('tool_objectfs_objects', 'timeduplicated', ['contenthash' => $hash]);
+        }
+
+        $this->assertGreaterThan(time() - 60, $stamps[OBJECT_LOCATION_ORPHANED]);
+        $this->assertSame($old, $stamps[OBJECT_LOCATION_EXTERNAL]);
+    }
+
+    /**
      * Control: a row orphaned more than the grace period ago is removed.
      */
     public function test_row_orphaned_beyond_the_grace_period_is_removed(): void {

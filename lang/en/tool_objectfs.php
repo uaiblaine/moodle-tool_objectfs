@@ -25,7 +25,10 @@
  */
 
 $string['backportfiletypesclass'] = 'Backport MDL-53240 is missing. Follow up https://github.com/catalyst/moodle-tool_objectfs#applying-core-patches';
+$string['cachedef_gcssignedurl'] = 'Cloud Storage signed URLs';
+$string['cachedef_gcstoken'] = 'Cloud Storage access tokens';
 $string['cachedef_openstack_authtoken'] = 'Openstack auth token';
+$string['cachedef_storedown'] = 'Time the object store last failed to answer';
 $string['check:connection:error'] = 'Could not establish connection to the object store: {$a}';
 $string['check:connection:na'] = 'No object store client is configured';
 $string['check:connection:ok'] = 'Connection to the object store is working';
@@ -52,9 +55,11 @@ $string['checktagging_status'] = 'Object tagging';
 $string['checktagging_sync_status'] = 'Object tagging sync status';
 $string['checktoken_expiry'] = 'Token expiry';
 $string['client_not_available'] = 'The configured remote client is not available. Please ensure it is installed correctly.';
+$string['delete_external_object_task'] = 'Delete an object from the external storage';
 $string['delete_local_empty_directories_task'] = 'Object file system delete local empty directories task';
 $string['delete_local_objects_task'] = 'Object file system delete local objects task';
 $string['delete_orphaned_object_metadata_task'] = 'Object file system delete orphaned metadata task';
+$string['externaldeletefailed'] = 'The external storage did not delete the object {$a}. The deletion will be tried again.';
 $string['filename:missingfiles'] = 'missingfiles';
 $string['fixturefilemissing'] = 'The fixture file is missing';
 $string['generate_status_report_task'] = 'Object status report generator task';
@@ -177,7 +182,7 @@ $string['settings:deleteerror'] = 'Could not delete permissions check file from 
 $string['settings:deleteexternal'] = 'Delete external objects';
 $string['settings:deleteexternal_help'] = 'Delete external objects when the file is deleted in Moodle. This is not recommended if you intend to share one object store between multiple environments, however this is a requirement for GDPR compliance.
 <br/>Delete external file on orphan clean-up - This will delete the external file when the delete orphaned metadata task runs.
-<br/>Delete completely - will tell the external storage to delete the file immediately - (use with caution! - if the same file is being uploaded while being deleted, issues could occur.)';
+<br/>Delete completely - will tell the external storage to delete the file immediately, or by a background task soon after when a database transaction is open or the storage does not answer - (use with caution! - if the same file is being uploaded while being deleted, issues could occur.)';
 $string['settings:deletelocal'] = 'Delete local objects';
 $string['settings:deletelocal_help'] = 'Delete local objects once they are in external object storage after the consistency delay.';
 $string['settings:deletesuccess'] = 'Could delete file from object storage - It is not recommended for the user to have delete permissions. ';
@@ -193,8 +198,15 @@ $string['settings:do:space_help'] = 'DO Space to store files in.';
 $string['settings:enablelogging'] = 'Enable real time logging';
 $string['settings:enablelogging_help'] = 'Enable or disable file system logging. Will output diagnostic information to the php error log. ';
 $string['settings:enabletasks'] = 'Enable background transfer tasks';
-$string['settings:enabletasks_help'] = 'Enable or disable the object file system tasks which move files between the filedir and external object storage.';
+$string['settings:enabletasks_help'] = 'Enable or disable the object file system tasks which move files between the filedir and external object storage. While they are off, the object status report is not generated and the orphan clean-up deletes nothing from the external storage.';
 $string['settings:error:numeric'] = 'Please enter a number which is greater than or equal 0.';
+$string['settings:filedirreport'] = 'Compare the report with the filedir';
+$string['settings:filedirreport_help'] = 'Count the files on disk each time the object status report is generated, and show how they differ from the recorded objects.
+
+- **On**: the report reads every file entry of the filedir. On a large filedir, above all on network storage, this takes long and slows down everyone who reads files.
+- **Off**: the report is made from the database alone, without the "Filedir" and "Delta" rows.
+
+**Example:** turn it on to look for files that Moodle no longer records, wait for the next report, then turn it off.';
 $string['settings:filetransferheader'] = 'File Transfer Settings';
 $string['settings:fulldelete'] = 'Delete completely';
 $string['settings:gcs:autherror'] = 'Google Cloud authentication failed: {$a}';

@@ -51,9 +51,19 @@ interface object_client {
      * delete_file
      * @param string $fullpath
      *
-     * @return mixed
+     * @return bool Whether the object is gone.
      */
     public function delete_file($fullpath);
+
+    /**
+     * Whether the store holds the object of a content hash.
+     *
+     * @param string $contenthash
+     * @return bool|null False only when the store said that the object does not exist; null when this client cannot
+     *                   tell that from a failure.
+     * @throws \Exception When the store does not answer, or refuses to.
+     */
+    public function object_exists(string $contenthash): ?bool;
 
     /**
      * rename_file
@@ -128,6 +138,14 @@ interface object_client {
      * @return mixed
      */
     public function proxy_range_request(\stored_file $file, $ranges);
+
+    /**
+     * Whether proxy_range_request() serves ranges of a file of this size, by the settings alone.
+     *
+     * @param int $filesize
+     * @return bool
+     */
+    public function proxies_range_requests(int $filesize): bool;
 
     /**
      * test_range_request

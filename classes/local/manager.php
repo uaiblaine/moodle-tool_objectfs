@@ -70,6 +70,7 @@ class manager {
         $config->expirationtime = 2 * HOURSECS;
         $config->presignedminfilesize = 0;
         $config->proxyrangerequests = 0;
+        $config->filedirreport = 0;
 
         // S3 file system.
         $config->s3_usesdkcreds = 0;
@@ -195,15 +196,16 @@ class manager {
         }
 
         // The orphan grace period (maxorphanedage) counts from the moment of orphaning, not from the last
-        // duplication, so timeduplicated is restamped on the first transition to orphaned only.
-        if ($newlocation === OBJECT_LOCATION_ORPHANED) {
-            $storedlocation = null;
-            if (!empty($object->id)) {
-                $storedlocation = $DB->get_field('tool_objectfs_objects', 'location', ['id' => $object->id]);
-            }
-            if ($storedlocation === null || (int)$storedlocation !== OBJECT_LOCATION_ORPHANED) {
-                $object->timeduplicated = time();
-            }
+        // duplication, so timeduplicated is restamped on the first transition to orphaned only. It is restamped on the
+        // way out too: content back in use is new content for the minimum age and the consistency delay, so nothing
+        // moves it while the orphan clean-up may still be looking at it.
+        $storedlocation = null;
+        if (!empty($object->id)) {
+            $storedlocation = $DB->get_field('tool_objectfs_objects', 'location', ['id' => $object->id]);
+        }
+        $wasorphaned = $storedlocation !== null && (int)$storedlocation === OBJECT_LOCATION_ORPHANED;
+        if ($wasorphaned !== ($newlocation === OBJECT_LOCATION_ORPHANED)) {
+            $object->timeduplicated = time();
         }
 
         $locationchanged = !isset($object->location) || $object->location != $newlocation;

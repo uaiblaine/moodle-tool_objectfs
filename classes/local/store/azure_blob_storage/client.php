@@ -118,10 +118,19 @@ class client extends object_client_base {
     /**
      * Deletes a given file
      * @param string $fullpath
+     * @return bool
      */
     public function delete_file($fullpath) {
-        // Stream wrapper supports unlinking, so just unlink.
-        unlink($fullpath);
+        // Stream wrapper supports unlinking, but reports a blob that is already gone and a failure alike.
+        try {
+            $this->api->delete_blob_async($this->get_blob_key_from_path($fullpath))->wait();
+        } catch (Throwable $e) {
+            // Guzzle's exceptions carry the HTTP status as their code.
+            if ((int)$e->getCode() !== 404) {
+                throw $e;
+            }
+        }
+        return true;
     }
 
     /**

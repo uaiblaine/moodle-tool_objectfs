@@ -144,6 +144,8 @@ class object_location_history_table extends \table_sql {
             $deltacount = abs($filedir->count - $localcount);
             $localsize = $localrecord->size + $duplicatedrecord->size;
             $deltasize = abs($filedir->size - $localsize);
+            // A report made without reading the filedir says nothing about it, which is not zero.
+            $hasfiledir = isset($rawrecords[$id . 'filedir']);
             $row['date'] = userdate($timecreated, get_string('strftimedaydatetime'));
             if ($this->is_downloading() && in_array($this->download, ['csv', 'excel', 'json', 'ods'])) {
                 $row['local_count'] = $localrecord->count;
@@ -158,10 +160,10 @@ class object_location_history_table extends \table_sql {
                 $row['missing_size'] = $errorrecord->size;
                 $row['total_count'] = $total->count;
                 $row['total_size'] = $total->size;
-                $row['filedir_count'] = $filedir->count;
-                $row['filedir_size'] = $filedir->size;
-                $row['delta_count'] = $deltacount;
-                $row['delta_size'] = $deltasize;
+                $row['filedir_count'] = $hasfiledir ? $filedir->count : '';
+                $row['filedir_size'] = $hasfiledir ? $filedir->size : '';
+                $row['delta_count'] = $hasfiledir ? $deltacount : '';
+                $row['delta_size'] = $hasfiledir ? $deltasize : '';
             } else {
                 $row['local_count'] = number_format($localrecord->count);
                 $row['duplicated_count'] = number_format($duplicatedrecord->count);
@@ -169,8 +171,8 @@ class object_location_history_table extends \table_sql {
                 $row['external_count'] = number_format($externalrecord->count);
                 $row['missing_count'] = number_format($errorrecord->count);
                 $row['total_count'] = number_format($total->count);
-                $row['filedir_count'] = number_format($filedir->count);
-                $row['delta_count'] = number_format($deltacount);
+                $row['filedir_count'] = $hasfiledir ? number_format($filedir->count) : '-';
+                $row['delta_count'] = $hasfiledir ? number_format($deltacount) : '-';
                 // Prepare data for chart.
                 $this->localsizes[] = $this->size_to_mb($localrecord->size);
                 $this->duplicatedsizes[] = $this->size_to_mb($duplicatedrecord->size);
@@ -178,8 +180,8 @@ class object_location_history_table extends \table_sql {
                 $this->externalsizes[] = $this->size_to_mb($externalrecord->size);
                 $this->missingsizes[] = $this->size_to_mb($errorrecord->size);
                 $this->totalsizes[] = $this->size_to_mb($total->size);
-                $this->filedirsizes[] = $this->size_to_mb($filedir->size);
-                $this->deltasizes[] = $this->size_to_mb($deltasize);
+                $this->filedirsizes[] = $hasfiledir ? $this->size_to_mb($filedir->size) : null;
+                $this->deltasizes[] = $hasfiledir ? $this->size_to_mb($deltasize) : null;
                 $this->dates[] = userdate($timecreated, get_string('strftimedatetime'));
             }
             $this->rawdata[] = $row;

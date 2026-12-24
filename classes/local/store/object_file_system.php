@@ -41,6 +41,7 @@ use Throwable;
 use tool_objectfs\local\manager;
 use tool_objectfs\local\tag\environment_source;
 use tool_objectfs\local\tag\tag_manager;
+use tool_objectfs\task\delete_external_object;
 
 defined('MOODLE_INTERNAL') || die();
 
@@ -55,6 +56,9 @@ require_once($CFG->libdir . '/filestorage/file_storage.php');
 abstract class object_file_system extends \file_system_filedir {
     /** @var string Origin for pre-signed urls. */
     public const PLUGINFILE_ORIGIN_SEGMENT_PREFIX = 'objectfs-origin=';
+
+    /** @var int Seconds during which files with a local copy are served from it after the store failed to answer. */
+    private const STORE_DOWN_PERIOD = 30;
 
     /**
      * @var mixed
@@ -160,6 +164,9 @@ abstract class object_file_system extends \file_system_filedir {
                     // We want this file to be deleted again later.
                     manager::update_object_by_hash($contenthash, $location);
                 }
+            } catch (storage_exception $e) {
+                // The caller finds no readable file, as when the object is missing, but nothing is recorded about it.
+                debugging('objectfs: ' . $contenthash . ' not fetched: ' . $e->getMessage(), DEBUG_DEVELOPER);
             } finally {
                 if ($objectlock) {
                     $objectlock->release();
@@ -207,14 +214,21 @@ abstract class object_file_system extends \file_system_filedir {
      * @return string
      */
     protected function get_remote_path_from_hash($contenthash) {
-        if ($this->preferexternal) {
-            $location = $this->get_object_location_from_hash($contenthash);
-            if ($location == OBJECT_LOCATION_DUPLICATED) {
-                return $this->get_external_path_from_hash($contenthash);
+        if ($this->preferexternal && !$this->is_local_copy_preferred_now($contenthash)) {
+            try {
+                $location = $this->get_object_location_from_hash($contenthash);
+                if ($location == OBJECT_LOCATION_DUPLICATED) {
+                    return $this->get_external_path_from_hash($contenthash);
+                }
+            } catch (storage_exception $e) {
+                debugging('objectfs: ' . $contenthash . ' not read from the store: ' . $e->getMessage(), DEBUG_DEVELOPER);
             }
         }
 
-        if ($this->is_file_readable_locally_by_hash($contenthash)) {
+        if (
+            $this->is_file_readable_locally_by_hash($contenthash) ||
+            $this->recover_content_from_trash($contenthash)
+        ) {
             $path = $this->get_local_path_from_hash($contenthash);
         } else {
             // We assume it is remote, not checking if it's readable.
@@ -257,18 +271,7 @@ abstract class object_file_system extends \file_system_filedir {
             return true;
         }
 
-        $path = $this->get_external_path_from_storedfile($file);
-        error_clear_last();
-        $readable = @is_readable($path);
-        if (!$readable) {
-            $error = error_get_last();
-            if ($error !== null) {
-                throw new \Exception(
-                    'Transient external storage error: ' . ($error['message'] ?? 'Unknown error')
-                );
-            }
-        }
-        return $readable;
+        return $this->is_file_readable_externally_by_hash($file->get_contenthash());
     }
 
     /**
@@ -276,7 +279,7 @@ abstract class object_file_system extends \file_system_filedir {
      * @param mixed $contenthash
      *
      * @return bool
-     * @throws \Exception On transient external storage errors (e.g. S3 connectivity failure).
+     * @throws storage_exception On transient external storage errors (e.g. S3 connectivity failure).
      *                    Returns false only when the object is confirmed absent.
      */
     public function is_file_readable_externally_by_hash($contenthash) {
@@ -284,6 +287,24 @@ abstract class object_file_system extends \file_system_filedir {
             // Files with empty size are either directories or empty.
             // We handle these virtually.
             return false;
+        }
+
+        // The SDK's stream wrapper answers is_readable() with a silent false for any failure, so a client that can
+        // tell an absent object from an unanswered question is asked first.
+        try {
+            $exists = $this->externalclient->object_exists($contenthash);
+        } catch (access_denied_exception $e) {
+            throw $e;
+        } catch (\Exception $e) {
+            $this->mark_store_down();
+            throw new storage_exception(
+                'Transient external storage error for ' . $contenthash . ': ' . $e->getMessage(),
+                0,
+                $e
+            );
+        }
+        if ($exists !== null) {
+            return $exists;
         }
 
         $path = $this->get_external_path_from_hash($contenthash, false);
@@ -297,7 +318,7 @@ abstract class object_file_system extends \file_system_filedir {
         if (!$readable) {
             $error = error_get_last();
             if ($error !== null) {
-                throw new \Exception(
+                throw new storage_exception(
                     'Transient external storage error for ' . $contenthash . ': ' .
                     ($error['message'] ?? 'Unknown error')
                 );
@@ -313,8 +334,18 @@ abstract class object_file_system extends \file_system_filedir {
      * @return int
      */
     public function get_object_location_from_hash($contenthash) {
-        $localreadable = $this->is_file_readable_locally_by_hash($contenthash);
-        $externalreadable = $this->is_file_readable_externally_by_hash($contenthash);
+        $localreadable = $this->is_file_readable_locally_by_hash($contenthash) ||
+            $this->recover_content_from_trash($contenthash);
+        try {
+            $externalreadable = $this->is_file_readable_externally_by_hash($contenthash);
+        } catch (access_denied_exception $e) {
+            // Credentials that may not list the bucket get this answer for every object not uploaded yet. With a local
+            // copy "not there" is safe, the worst is a second upload of the same content; without one it is not.
+            if (!$localreadable) {
+                throw $e;
+            }
+            $externalreadable = false;
+        }
 
         if ($localreadable && $externalreadable) {
             return OBJECT_LOCATION_DUPLICATED;
@@ -326,6 +357,26 @@ abstract class object_file_system extends \file_system_filedir {
             // Object is not anywhere - we toggle an error state in the DB.
             manager::update_object_by_hash($contenthash, OBJECT_LOCATION_ERROR);
             return OBJECT_LOCATION_ERROR;
+        }
+    }
+
+    /**
+     * Records the object of a file that could not be read as missing, if it is.
+     *
+     * The failed read does not say why it failed: a stream wrapper answers false for an outage too.
+     *
+     * @param string $contenthash
+     * @return void
+     */
+    protected function check_object_after_failed_read($contenthash): void {
+        if ($this->is_store_down()) {
+            // Asking again would only make this request wait longer.
+            return;
+        }
+        try {
+            $this->get_object_location_from_hash($contenthash);
+        } catch (storage_exception $e) {
+            debugging('objectfs: ' . $contenthash . ' not read: ' . $e->getMessage(), DEBUG_DEVELOPER);
         }
     }
 
@@ -453,6 +504,8 @@ abstract class object_file_system extends \file_system_filedir {
 
         if ($initiallocation === OBJECT_LOCATION_DUPLICATED) {
             $localpath = $this->get_local_path_from_hash($contenthash);
+            // A truncated local file would fail every check below for ever, and be served meanwhile.
+            $this->repair_local_copy($contenthash, $objectsize);
             if ($this->verify_external_object_from_hash($contenthash)) {
                 // The existence check above proves nothing about the content: a foreign or corrupt object at the
                 // key would make this unlink destroy the only good copy. Every store's stream wrapper stats the size.
@@ -489,6 +542,34 @@ abstract class object_file_system extends \file_system_filedir {
     }
 
     /**
+     * Replaces a local file that is not its content, such as one cut short while it was pulled, by the store's copy.
+     *
+     * The caller holds the object lock. A file of the expected size is taken as good without reading it.
+     *
+     * @param string $contenthash File content hash.
+     * @param int $expectedsize Recorded size, 0 when unknown.
+     * @return bool Whether the local file is good now. When it is not, it was left as it was.
+     */
+    public function repair_local_copy($contenthash, $expectedsize = 0): bool {
+        $localpath = $this->get_local_path_from_hash($contenthash);
+        clearstatcache(true, $localpath);
+        if ((int)$expectedsize > 0 && @filesize($localpath) === (int)$expectedsize) {
+            return true;
+        }
+        if (self::hash_from_path($localpath) === $contenthash) {
+            return true;
+        }
+
+        if ($this->copy_from_external_to_local($contenthash)) {
+            chmod($localpath, $this->filepermissions);
+            mtrace("ObjectFS: replaced the damaged local copy of $contenthash by the external one.");
+            return true;
+        }
+        mtrace("ObjectFS: the local copy of $contenthash is damaged and no good external copy could be read.");
+        return false;
+    }
+
+    /**
      * Output the content of the specified stored file.
      *
      * Note, this is different to get_content() as it uses the built-in php
@@ -510,7 +591,7 @@ abstract class object_file_system extends \file_system_filedir {
             $this->logger->log_object_read('readfile', $path, $file->get_filesize());
 
             if ($success === false) {
-                manager::update_object_by_hash($file->get_contenthash(), OBJECT_LOCATION_ERROR);
+                $this->check_object_after_failed_read($file->get_contenthash());
             }
         }
     }
@@ -540,7 +621,7 @@ abstract class object_file_system extends \file_system_filedir {
         $this->logger->log_object_read('file_get_contents', $path, $file->get_filesize());
 
         if (!$contents) {
-            manager::update_object_by_hash($file->get_contenthash(), OBJECT_LOCATION_ERROR);
+            $this->check_object_after_failed_read($file->get_contenthash());
         }
 
         return $contents;
@@ -570,15 +651,15 @@ abstract class object_file_system extends \file_system_filedir {
             if (
                 $this->presigned_url_configured() &&
                 $this->presigned_url_should_redirect_file($file, $headers) &&
-                $this->is_file_readable_externally_by_hash($contenthash)
+                $this->is_external_copy_servable($contenthash)
             ) {
                 return $this->redirect_to_presigned_url($contenthash, $headers);
             }
 
             $ranges = $this->get_valid_http_ranges($file->get_filesize());
             if (
-                $this->externalclient->support_presigned_urls() && !empty($ranges) &&
-                $this->is_file_readable_externally_by_hash($contenthash)
+                $this->externalclient->proxies_range_requests($file->get_filesize()) && !empty($ranges) &&
+                $this->is_external_copy_servable($contenthash)
             ) {
                 return $this->externalclient->proxy_range_request($file, $ranges);
             }
@@ -612,8 +693,8 @@ abstract class object_file_system extends \file_system_filedir {
         try {
             if (
                 $this->presigned_url_configured() &&
-                $this->is_file_readable_externally_by_hash($contenthash) &&
-                $this->presigned_url_should_redirect($contenthash, $headers)
+                $this->presigned_url_should_redirect($contenthash, $headers) &&
+                $this->is_external_copy_servable($contenthash)
             ) {
                 return $this->redirect_to_presigned_url($contenthash, $headers);
             }
@@ -625,6 +706,47 @@ abstract class object_file_system extends \file_system_filedir {
             );
         }
         return false;
+    }
+
+    /**
+     * Whether a file can be served from the store: the object is there and the store answers.
+     *
+     * @param string $contenthash File content hash.
+     * @return bool
+     * @throws storage_exception When the store does not answer.
+     */
+    private function is_external_copy_servable($contenthash): bool {
+        return !$this->is_local_copy_preferred_now($contenthash) &&
+            $this->is_file_readable_externally_by_hash($contenthash);
+    }
+
+    /**
+     * Whether the store failed to answer moments ago and there is a local copy to serve without asking it again.
+     *
+     * @param string $contenthash File content hash.
+     * @return bool
+     */
+    private function is_local_copy_preferred_now($contenthash): bool {
+        return $this->is_store_down() && $this->is_file_readable_locally_by_hash($contenthash);
+    }
+
+    /**
+     * Whether any node found the store not answering within STORE_DOWN_PERIOD.
+     *
+     * @return bool
+     */
+    private function is_store_down(): bool {
+        $since = (int)\cache::make('tool_objectfs', 'storedown')->get('since');
+        return $since > time() - self::STORE_DOWN_PERIOD;
+    }
+
+    /**
+     * Records for every node that the store does not answer.
+     *
+     * @return void
+     */
+    private function mark_store_down(): void {
+        \cache::make('tool_objectfs', 'storedown')->set('since', time());
     }
 
     /**
@@ -651,7 +773,7 @@ abstract class object_file_system extends \file_system_filedir {
         $this->logger->log_object_read('get_file_handle_for_path', $path, $file->get_filesize());
 
         if (!$filehandle) {
-            manager::update_object_by_hash($file->get_contenthash(), OBJECT_LOCATION_ERROR);
+            $this->check_object_after_failed_read($file->get_contenthash());
         }
 
         return $filehandle;
@@ -730,6 +852,34 @@ abstract class object_file_system extends \file_system_filedir {
     }
 
     /**
+     * Brings the content of a file in use back from core's trash.
+     *
+     * A deletion that was rolled back, or that crossed a reuse of the same content, leaves the content there only.
+     *
+     * @param string $contenthash File content hash.
+     * @return bool Whether the content is readable in the filedir now.
+     */
+    private function recover_content_from_trash($contenthash): bool {
+        global $DB;
+
+        $trashfile = $this->get_trash_fullpath_from_hash($contenthash);
+        if (
+            !is_readable($trashfile) || !$DB->record_exists('files', ['contenthash' => $contenthash]) ||
+            self::hash_from_path($trashfile) !== $contenthash
+        ) {
+            return false;
+        }
+
+        $localdirpath = $this->get_fulldir_from_hash($contenthash);
+        if (!is_dir($localdirpath)) {
+            @mkdir($localdirpath, $this->dirpermissions, true);
+        }
+        // Another request may bring it back at the same time: what counts is that the file is there.
+        @rename($trashfile, $this->get_local_path_from_hash($contenthash));
+        return $this->is_file_readable_locally_by_hash($contenthash);
+    }
+
+    /**
      * Calculate and return the contenthash of the supplied file.
      *
      * @param   string $filepath The path to the file on disk
@@ -748,7 +898,12 @@ abstract class object_file_system extends \file_system_filedir {
      */
     public function copy_file_from_hash_to_path($contenthash, $destinationpath) {
         $path = $this->get_remote_path_from_hash($contenthash);
-        return copy($path, $destinationpath);
+        if (!copy($path, $destinationpath)) {
+            return false;
+        }
+        // PHP's copy() also returns true when the store stops sending half way.
+        return $path !== $this->get_external_path_from_hash($contenthash) ||
+            self::hash_from_path($destinationpath) === $contenthash;
     }
 
     /**
@@ -757,13 +912,29 @@ abstract class object_file_system extends \file_system_filedir {
      * @param string $contenthash file to be moved
      * @param bool $force
      *
-     * @return void
+     * @return bool Whether the object is gone: deleted now, or confirmed absent. False when external deletion is off.
      */
-    public function delete_external_file_from_hash($contenthash, $force = false) {
-        if ($force || (!empty($this->deleteexternally) && $this->deleteexternally == TOOL_OBJECTFS_DELETE_EXTERNAL_FULL)) {
+    public function delete_external_file_from_hash($contenthash, $force = false): bool {
+        if ($force || $this->deletes_external_files()) {
             $currentpath = $this->get_external_path_from_hash($contenthash);
-            $this->externalclient->delete_file($currentpath);
+            try {
+                // Some stores answer the deletion of an object that is already gone with an error.
+                return $this->externalclient->delete_file($currentpath) ||
+                    $this->externalclient->object_exists($contenthash) === false;
+            } catch (\Exception $e) {
+                $this->logger->error_log("ERROR: $contenthash not deleted from the store: " . $e->getMessage());
+            }
         }
+        return false;
+    }
+
+    /**
+     * Whether deleting a file deletes its object from the store as well ("Delete completely").
+     *
+     * @return bool
+     */
+    public function deletes_external_files(): bool {
+        return !empty($this->deleteexternally) && $this->deleteexternally == TOOL_OBJECTFS_DELETE_EXTERNAL_FULL;
     }
 
     /**
@@ -772,36 +943,54 @@ abstract class object_file_system extends \file_system_filedir {
      * @param string $contenthash file to be copied
      */
     public function delete_object_from_hash($contenthash) {
-        $location = $this->get_object_location_from_hash($contenthash);
+        global $DB;
 
-        switch ($location) {
-            case OBJECT_LOCATION_LOCAL:
-                $this->delete_local_file_from_hash($contenthash);
-                break;
-
-            case OBJECT_LOCATION_DUPLICATED:
-                $this->delete_local_file_from_hash($contenthash);
-                $this->delete_external_file_from_hash($contenthash);
-                break;
-
-            case OBJECT_LOCATION_EXTERNAL:
-                $this->delete_external_file_from_hash($contenthash);
-                break;
-
-            case OBJECT_LOCATION_ERROR:
-            default:
-                return;
+        if ($this->is_file_readable_locally_by_hash($contenthash)) {
+            $this->delete_local_file_from_hash($contenthash);
         }
+        if (!$this->deletes_external_files()) {
+            return;
+        }
+
+        // The store has no trash and no part in the transaction: the object waits for the commit, and a store that does
+        // not answer is asked again by the task.
+        if (!$DB->is_transaction_started() && !$this->is_store_down()) {
+            try {
+                if (
+                    !$this->is_file_readable_externally_by_hash($contenthash) ||
+                    $this->delete_external_file_from_hash($contenthash)
+                ) {
+                    return;
+                }
+            } catch (storage_exception $e) {
+                $this->logger->error_log($e->getMessage());
+            }
+        }
+        delete_external_object::queue($contenthash);
     }
 
     /**
      * Deletes file from local filesystem by its hash
      *
+     * The content goes to core's trash, which core empties once a day: the deletion may be rolled back, or cross a
+     * reuse of the same content by another request.
+     *
      * @param string $contenthash file to be deleted
+     * @return bool Whether the file left the filedir. When it could not be moved it stays there.
      */
-    public function delete_local_file_from_hash($contenthash) {
+    public function delete_local_file_from_hash($contenthash): bool {
         $path = $this->get_local_path_from_hash($contenthash);
-        unlink($path);
+        $trashfile = $this->get_trash_fullpath_from_hash($contenthash);
+        if (file_exists($trashfile) && self::hash_from_path($path) !== $contenthash) {
+            // A damaged file must not replace the copy already in the trash.
+            return unlink($path);
+        }
+
+        $trashpath = $this->get_trash_fulldir_from_hash($contenthash);
+        if (!is_dir($trashpath)) {
+            @mkdir($trashpath, $this->dirpermissions, true);
+        }
+        return rename($path, $trashfile);
     }
 
     /**
@@ -852,6 +1041,8 @@ abstract class object_file_system extends \file_system_filedir {
     /**
      * Copy form external to local file system by hash.
      *
+     * The final name is only given to a complete file: every reader trusts what it finds there.
+     *
      * @param string $contenthash File content hash.
      *
      * @return bool
@@ -860,7 +1051,23 @@ abstract class object_file_system extends \file_system_filedir {
         $localpath = $this->get_local_path_from_hash($contenthash);
         $externalpath = $this->get_external_path_from_hash($contenthash);
 
-        return copy($externalpath, $localpath);
+        // The .tmp extension lets reconcile_filedir sweep what a killed process leaves. Core's own writer uses, and
+        // deletes, '<hash>.tmp'.
+        $temppath = $localpath . '.' . random_string(8) . '.tmp';
+        $success = false;
+        try {
+            // PHP's copy() also returns true when the store stops sending half way, so the content is what is checked.
+            $success = copy($externalpath, $temppath) && self::hash_from_path($temppath) === $contenthash &&
+                rename($temppath, $localpath);
+        } finally {
+            if (!$success) {
+                $this->logger->error_log("ERROR: no complete copy of $contenthash could be read from the store.");
+                if (file_exists($temppath)) {
+                    unlink($temppath);
+                }
+            }
+        }
+        return $success;
     }
 
     /**
@@ -1274,13 +1481,24 @@ abstract class object_file_system extends \file_system_filedir {
      */
     public function get_valid_http_ranges($filesize) {
         $range = manager::get_header($_SERVER, 'HTTP_RANGE');
-        if (!empty($range)) {
-            preg_match('{bytes=(\d+)?-(\d+)?(,)?}i', $range, $matches);
-            if (empty($matches[3])) {
+        if (!empty($range) && preg_match('{bytes=(\d+)?-(\d+)?(,)?}i', $range, $matches)) {
+            $from = $matches[1] ?? '';
+            $to = $matches[2] ?? '';
+            if (empty($matches[3]) && ($from !== '' || $to !== '')) {
                 $ranges = new \stdClass();
-                $ranges->rangefrom = (isset($matches[1])) ? intval($matches[1]) : 0;
-                $ranges->rangeto = (isset($matches[2])) ? intval($matches[2]) : ($filesize - 1);
+                if ($from === '') {
+                    // The last N bytes ('bytes=-N').
+                    $ranges->rangefrom = max(0, $filesize - intval($to));
+                    $ranges->rangeto = $filesize - 1;
+                } else {
+                    $ranges->rangefrom = intval($from);
+                    $ranges->rangeto = $to === '' ? $filesize - 1 : min(intval($to), $filesize - 1);
+                }
                 $ranges->length = $ranges->rangeto - $ranges->rangefrom + 1;
+                if ($ranges->length < 1) {
+                    // Nothing of the file is in the range: core answers.
+                    return false;
+                }
                 if ($ranges->length > 5242880) {
                     // Stream files in 5MB-chunks.
                     $ranges->rangeto = $ranges->rangefrom + 5242880 - 1;
@@ -1317,38 +1535,6 @@ abstract class object_file_system extends \file_system_filedir {
 
         // Looks like all checks have been passed.
         return true;
-    }
-
-    /**
-     * No cleanup required - don't trigger filesystem trash clear.
-     */
-    public function cron() {
-        return true;
-    }
-
-    /**
-     * Object fs doens't use trashdir - trigger exception.
-     *
-     * @param string $contenthash The content hash
-     * @return string The full path to the trash directory
-     */
-    protected function get_trash_fulldir_from_hash($contenthash) {
-        // Nothing should be asking objectstorage for it's trashdir path - it doesn't exist.
-        // However let's throw an exception unless something else comes up that suggests we need to change it.
-        throw new \coding_exception('Objectfs does not implement a trashdir.');
-    }
-
-    /**
-     * Object fs doens't use trashdir - trigger exception.
-     *
-     * @param string $contenthash The content hash
-     * @return string The full path to the trash file
-     */
-    protected function get_trash_fullpath_from_hash($contenthash) {
-        // Method get_trash_fullpath_from_hash called by core filelib functions,
-        // and we can't easily change those across stables. So add debugging here.
-        debugging('Objectfs does not implement a trashdir.');
-        return '';
     }
 
     /**

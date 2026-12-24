@@ -1,0 +1,1 @@
+s|^\s+if \(empty\(get_config\('tool_objectfs', 'taggingenabled'\)\)\) \{|        \$client = manager::get_client(manager::get_objectfs_config());\n        if (empty(get_config('tool_objectfs', 'taggingenabled'))) {|m;

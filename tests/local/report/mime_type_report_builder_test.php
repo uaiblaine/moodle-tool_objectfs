@@ -33,9 +33,10 @@ final class mime_type_report_builder_test extends \advanced_testcase {
      * Store a file whose type core derives from its extension.
      *
      * @param string $filename File name.
-     * @param int $size Content length; distinct per type, because the report rows are keyed by size.
+     * @param int $size Content length.
+     * @param string $character What the content is made of.
      */
-    private function create_file(string $filename, int $size): void {
+    private function create_file(string $filename, int $size, string $character = 'x'): void {
         get_file_storage()->create_file_from_string([
             'contextid' => \context_system::instance()->id,
             'component' => 'tool_objectfs',
@@ -43,7 +44,7 @@ final class mime_type_report_builder_test extends \advanced_testcase {
             'itemid' => 0,
             'filepath' => '/',
             'filename' => $filename,
-        ], str_repeat('x', $size));
+        ], str_repeat($character, $size));
     }
 
     /**
@@ -66,5 +67,28 @@ final class mime_type_report_builder_test extends \advanced_testcase {
 
         ksort($sums);
         $this->assertSame(['H5P' => 37, 'image' => 11, 'pdf' => 53, 'video' => 23], $sums);
+    }
+
+    /**
+     * Files are counted, not sizes: two images of one size are two, one content under two names (control) is one, and
+     * a type that adds up to the same size as another keeps its row.
+     */
+    public function test_files_of_the_same_size_are_all_counted(): void {
+        global $DB;
+        $this->resetAfterTest();
+        $DB->delete_records('files');
+        $this->create_file('first.png', 11, 'a');
+        $this->create_file('second.png', 11, 'b');
+        $this->create_file('second copy.png', 11, 'b');
+        $this->create_file('document.pdf', 22);
+
+        $rows = [];
+        foreach ((new mime_type_report_builder())->build_report(0)->get_rows() as $row) {
+            $rows[$row->datakey] = [(int)$row->objectcount, (int)$row->objectsum];
+        }
+
+        ksort($rows);
+        $this->assertSame(['image' => [2, 22], 'pdf' => [1, 22]], $rows);
+        $this->assertDebuggingNotCalled();
     }
 }

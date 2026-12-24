@@ -45,6 +45,24 @@ final class location_report_builder_test extends \tool_objectfs\tests\testcase {
         $DB->delete_records('files');
         $DB->delete_records('tool_objectfs_objects');
         set_config('filesystem', '', 'tool_objectfs');
+        set_config('filedirreport', 1, 'tool_objectfs');
+    }
+
+    /**
+     * Without the setting the filedir is not read, and the report claims nothing about it; with it (control) it is.
+     */
+    public function test_filedir_is_read_only_when_asked_for(): void {
+        $this->create_fixtures();
+        $this->create_local_file('one file in the filedir');
+        set_config('filesystem', '\\' . \tool_objectfs\tests\test_file_system::class, 'tool_objectfs');
+
+        $rows = $this->build_rows();
+        $this->assertGreaterThan(0, $rows['filedir'][0]);
+
+        unset_config('filedirreport', 'tool_objectfs');
+        $rows = $this->build_rows();
+        $this->assertArrayHasKey('total', $rows);
+        $this->assertSame([], array_intersect(['filedir', 'deltaa', 'deltab'], array_keys($rows)));
     }
 
     /**

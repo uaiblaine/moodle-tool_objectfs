@@ -8,6 +8,33 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Audit of December 2026
+
+- **Files cut short while they are copied back** from the store are no longer stored: the copy goes to a temporary
+  name, its content hash is checked, and only then it gets its final name. Files the old code truncated are replaced
+  by the external copy: the deleter does it for the files it handles, "Reconcile the filedir" for all others.
+- **A deletion that is rolled back no longer loses the content.** Deleted local files go to core's trash, which core
+  empties once a day, and every reader finds them there. With "Delete completely", the object of a file deleted inside
+  a database transaction, or while the store does not answer, is deleted by a background task after the commit.
+- **Orphan clean-up:** it checks each object again right before deleting it, keeps the metadata of an object the store
+  did not delete and tries again, stops at the maximum task run time and goes on from there in the next run, and
+  deletes nothing from the store while the background tasks are off. Content that comes back into use starts its
+  minimum age anew.
+- **An outage of an S3, Spaces or Cloud Storage store is no longer recorded as missing files,** neither by the tasks nor
+  when a user opens a file. Only the store's own "not found" is.
+- **A store that does not answer no longer blocks the site:** connections, stalled reads and questions about an object
+  have time limits, and for 30 seconds after a failure files that are on disk are served from it at once.
+- **TLS:** the requests for Cloud Storage tokens and signatures, and proxied range requests, verify the server's
+  certificate.
+- **Cloud CDN:** a file goes through the CDN only when it is stored under the type it is served with, and never as
+  HTML, SVG, other XML or JavaScript; new objects of those types are stored as `application/octet-stream`.
+- Cached Cloud Storage tokens and signed URLs expire from the cache.
+- **Status report:** made once a day, and only while the background tasks are on. It reads the filedir only when the
+  new setting "Compare the report with the filedir" is on (off by default); without it the "Filedir" and "Delta" rows
+  are left out. The file type report counts files instead of distinct sizes.
+- Range requests for the last bytes of a file (`bytes=-500`) get the last bytes when ranges are proxied.
+- With tagging off, no store client is built for each object that changes location.
+
 ### Upstream 2026102101 (sync 2026-11-18)
 
 - Merged upstream `MOODLE_404_STABLE` up to 66f7792 (release `2026102101`, `2026102101+uai.1`): phase 1 of the
@@ -73,7 +100,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   duplication; the upgrade stamps existing orphaned rows with the upgrade time. The metadata-only removal no
   longer deletes a row whose content hash still has a `{files}` row.
 - `reconcile_filedir` skips files of unknown age and never removes a file younger than one day.
-- The S3 range-request proxy verifies TLS again, and its failure message no longer includes the signed query string.
+- The failure message of the S3 range-request proxy no longer includes the signed query string.
 - The tag-migration task status badge renders on Bootstrap 5.
 - With external deletion set to full, orphans past the grace period also lose their remote object (upstream
   #693, ported ahead of its merge).
